@@ -1,0 +1,18 @@
+package com.hrms.auth.dto;
+
+import com.hrms.common.enums.Role;
+import lombok.Builder;
+
+import java.util.UUID;
+
+@Builder
+public record AuthResponse(
+        String token,
+        String userId,
+        String email,
+        Role role,
+        UUID tenantId,
+        String databaseName,
+        boolean isFirstLogin
+) {
+}

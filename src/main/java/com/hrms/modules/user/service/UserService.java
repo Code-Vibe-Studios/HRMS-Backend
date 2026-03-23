@@ -1,0 +1,137 @@
+package com.hrms.modules.user.service;
+
+import com.hrms.auth.security.AuthenticatedUser;
+import com.hrms.auth.security.SecurityUtils;
+import com.hrms.common.enums.Role;
+import com.hrms.common.exception.ApiException;
+import com.hrms.common.exception.ResourceNotFoundException;
+import com.hrms.common.validation.PasswordPolicyValidator;
+import com.hrms.master.entity.TenantEntity;
+import com.hrms.master.entity.UserEntity;
+import com.hrms.master.repository.TenantRepository;
+import com.hrms.master.repository.UserRepository;
+import com.hrms.master.service.TenantSequenceService;
+import com.hrms.modules.user.dto.CreateUserRequest;
+import com.hrms.modules.user.dto.UserResponse;
+import com.hrms.modules.user.dto.UserUpdateRequest;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class UserService {
+
+    private static final Set<Role> ADMIN_CREATABLE_ROLES = Set.of(Role.HR, Role.EMPLOYEE);
+    private static final Set<Role> HR_CREATABLE_ROLES = Set.of(Role.EMPLOYEE);
+
+    private final UserRepository userRepository;
+    private final TenantRepository tenantRepository;
+    private final TenantSequenceService tenantSequenceService;
+    private final PasswordEncoder passwordEncoder;
+
+    @Transactional(transactionManager = "masterTransactionManager")
+    public UserResponse createUser(CreateUserRequest request) {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        // Critical tenant-safety rule: tenant is always derived from authenticated context.
+        UUID tenantId = requireTenantContext(actor);
+
+        validateRoleAssignment(actor.role(), request.role());
+        PasswordPolicyValidator.validateStrongPassword(request.password());
+
+        if (userRepository.existsByEmailAndTenantId(request.email(), tenantId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "Email already exists in this tenant");
+        }
+
+        TenantEntity tenant = tenantRepository.findById(tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+
+        long nextSequence = tenantSequenceService.nextUserSequence(tenantId);
+        String generatedUserId = tenant.getTenantCode() + "-" + String.format("%04d", nextSequence);
+
+        UserEntity newUser = userRepository.save(UserEntity.builder()
+                .id(generatedUserId)
+                .email(request.email())
+                .password(passwordEncoder.encode(request.password()))
+                .tenantId(tenantId)
+                .role(request.role())
+                .designation(request.designation())
+                .isFirstLogin(true)
+                .build());
+
+        return toResponse(newUser);
+    }
+
+    @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
+    public List<UserResponse> getUsers() {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        UUID tenantId = requireTenantContext(actor);
+
+        return userRepository.findAllByTenantId(tenantId)
+                .stream()
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Transactional(transactionManager = "masterTransactionManager")
+    public UserResponse updateUser(String userId, UserUpdateRequest request) {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        UUID tenantId = requireTenantContext(actor);
+
+        if (actor.role() != Role.ADMIN) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only ADMIN can update users");
+        }
+
+        UserEntity target = userRepository.findByIdAndTenantId(userId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        if (request.role() != null) {
+            validateRoleAssignment(actor.role(), request.role());
+            target.setRole(request.role());
+        }
+
+        if (request.designation() != null && !request.designation().isBlank()) {
+            target.setDesignation(request.designation());
+        }
+
+        UserEntity saved = userRepository.save(target);
+        return toResponse(saved);
+    }
+
+    private UUID requireTenantContext(AuthenticatedUser actor) {
+        if (actor.tenantId() == null) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Operation is only allowed for tenant users");
+        }
+        return actor.tenantId();
+    }
+
+    private void validateRoleAssignment(Role actorRole, Role targetRole) {
+        if (actorRole == Role.ADMIN && ADMIN_CREATABLE_ROLES.contains(targetRole)) {
+            return;
+        }
+
+        if (actorRole == Role.HR && HR_CREATABLE_ROLES.contains(targetRole)) {
+            return;
+        }
+
+        throw new ApiException(HttpStatus.FORBIDDEN, "Insufficient permission for this role assignment");
+    }
+
+    private UserResponse toResponse(UserEntity entity) {
+        return UserResponse.builder()
+                .id(entity.getId())
+                .email(entity.getEmail())
+                .tenantId(entity.getTenantId())
+                .role(entity.getRole())
+                .designation(entity.getDesignation())
+                .isFirstLogin(entity.isFirstLogin())
+                .createdAt(entity.getCreatedAt())
+                .build();
+    }
+}
