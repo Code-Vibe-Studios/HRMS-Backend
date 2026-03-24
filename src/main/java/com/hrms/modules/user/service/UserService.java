@@ -11,24 +11,28 @@ import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.TenantRepository;
 import com.hrms.master.repository.UserRepository;
 import com.hrms.master.service.TenantSequenceService;
+import com.hrms.modules.leave.service.LeaveBalanceProvisioningService;
 import com.hrms.modules.user.dto.CreateUserRequest;
 import com.hrms.modules.user.dto.HrUserOptionResponse;
 import com.hrms.modules.user.dto.UserActionResponse;
 import com.hrms.modules.user.dto.UserResponse;
 import com.hrms.modules.user.dto.UserUpdateRequest;
-import com.hrms.modules.user.event.UserCreatedEvent;
+import com.hrms.tenant.TenantContext;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class UserService {
@@ -40,7 +44,7 @@ public class UserService {
     private final TenantRepository tenantRepository;
     private final TenantSequenceService tenantSequenceService;
     private final PasswordEncoder passwordEncoder;
-    private final ApplicationEventPublisher applicationEventPublisher;
+    private final LeaveBalanceProvisioningService leaveBalanceProvisioningService;
 
     @Transactional(transactionManager = "masterTransactionManager")
     public UserResponse createUser(CreateUserRequest request) {
@@ -76,7 +80,7 @@ public class UserService {
                 .isFirstLogin(true)
                 .build());
 
-        applicationEventPublisher.publishEvent(new UserCreatedEvent(tenantId, newUser.getId(), joiningDate));
+        scheduleLeaveBalanceProvisioning(tenant.getDatabaseName(), newUser);
 
         return toResponse(newUser);
     }
@@ -169,6 +173,55 @@ public class UserService {
         }
 
         throw new ApiException(HttpStatus.FORBIDDEN, "Insufficient permission for this role assignment");
+    }
+
+    private void scheduleLeaveBalanceProvisioning(String tenantDatabaseName, UserEntity user) {
+        Runnable provisioningTask = () -> provisionLeaveBalancesForNewUser(
+                tenantDatabaseName,
+                user.getId(),
+                user.getJoiningDate()
+        );
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    provisioningTask.run();
+                }
+            });
+            return;
+        }
+
+        provisioningTask.run();
+    }
+
+    private void provisionLeaveBalancesForNewUser(String tenantDatabaseName, String userId, LocalDate joiningDate) {
+        if (tenantDatabaseName == null || tenantDatabaseName.isBlank()) {
+            log.warn("Skipping leave balance provisioning for user {} because tenant database is missing", userId);
+            return;
+        }
+
+        String previousTenant = TenantContext.getCurrentTenant();
+        try {
+            TenantContext.setCurrentTenant(tenantDatabaseName);
+            leaveBalanceProvisioningService.provisionBalancesForUser(
+                    userId,
+                    joiningDate != null ? joiningDate : LocalDate.now()
+            );
+        } catch (Exception exception) {
+            log.error("Failed to provision leave balances for new user {}", userId, exception);
+        } finally {
+            restoreTenantContext(previousTenant);
+        }
+    }
+
+    private void restoreTenantContext(String previousTenant) {
+        if (previousTenant != null && !previousTenant.isBlank()) {
+            TenantContext.setCurrentTenant(previousTenant);
+            return;
+        }
+
+        TenantContext.clear();
     }
 
     private UserResponse toResponse(UserEntity entity) {
