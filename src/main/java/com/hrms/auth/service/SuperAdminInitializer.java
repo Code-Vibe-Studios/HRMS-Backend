@@ -12,6 +12,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -40,6 +42,7 @@ public class SuperAdminInitializer implements ApplicationRunner {
                                     .tenantId(null)
                                     .role(Role.SUPER_ADMIN)
                                     .designation("System Administrator")
+                                    .joiningDate(LocalDate.now())
                                     .isFirstLogin(false)
                                     .build();
                             userRepository.save(superAdmin);

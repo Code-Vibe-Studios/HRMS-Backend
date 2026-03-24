@@ -19,6 +19,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Getter
@@ -56,9 +57,16 @@ public class UserEntity {
     @Column(nullable = false)
     private String designation;
 
+    @Column(name = "joining_date", nullable = false)
+    private LocalDate joiningDate;
+
     @Default
     @Column(name = "is_first_login", nullable = false)
     private boolean isFirstLogin = true;
+
+    @Default
+    @Column(name = "must_change_password", nullable = false)
+    private boolean mustChangePassword = false;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
@@ -67,6 +75,9 @@ public class UserEntity {
     public void prePersist() {
         if (createdAt == null) {
             createdAt = Instant.now();
+        }
+        if (joiningDate == null) {
+            joiningDate = LocalDate.now();
         }
     }
 }

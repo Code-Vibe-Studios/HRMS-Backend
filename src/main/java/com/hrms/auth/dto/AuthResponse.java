@@ -13,6 +13,7 @@ public record AuthResponse(
         Role role,
         UUID tenantId,
         String databaseName,
-        boolean isFirstLogin
+        boolean isFirstLogin,
+        boolean mustChangePassword
 ) {
 }

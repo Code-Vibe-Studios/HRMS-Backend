@@ -1,6 +1,8 @@
 package com.hrms.modules.user.controller;
 
 import com.hrms.modules.user.dto.CreateUserRequest;
+import com.hrms.modules.user.dto.HrUserOptionResponse;
+import com.hrms.modules.user.dto.UserActionResponse;
 import com.hrms.modules.user.dto.UserResponse;
 import com.hrms.modules.user.dto.UserUpdateRequest;
 import com.hrms.modules.user.service.UserService;
@@ -38,9 +40,21 @@ public class UserController {
         return ResponseEntity.ok(userService.getUsers());
     }
 
+    @GetMapping("/hr")
+    @PreAuthorize("hasAnyRole('ADMIN', 'HR', 'EMPLOYEE')")
+    public ResponseEntity<List<HrUserOptionResponse>> getHrUsers() {
+        return ResponseEntity.ok(userService.getHrUsers());
+    }
+
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<UserResponse> updateUser(@PathVariable String id, @RequestBody UserUpdateRequest request) {
         return ResponseEntity.ok(userService.updateUser(id, request));
+    }
+
+    @PutMapping("/{id}/expire-password")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<UserActionResponse> expirePassword(@PathVariable String id) {
+        return ResponseEntity.ok(userService.expirePassword(id));
     }
 }

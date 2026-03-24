@@ -38,11 +38,18 @@ public class LeaveRequestEntity {
     @Column(name = "assigned_to_user_id", length = 64, nullable = false)
     private String assignedToUserId;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "leave_type_id", length = 36, nullable = false)
+    private UUID leaveTypeId;
+
     @Column(name = "from_date", nullable = false)
     private LocalDate fromDate;
 
     @Column(name = "to_date", nullable = false)
     private LocalDate toDate;
+
+    @Column(name = "days_requested", nullable = false)
+    private Integer daysRequested;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)

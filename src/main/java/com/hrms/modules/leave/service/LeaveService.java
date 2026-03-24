@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -29,6 +30,8 @@ public class LeaveService {
 
     private final LeaveRequestRepository leaveRequestRepository;
     private final TenantUserLookupService tenantUserLookupService;
+    private final LeaveBalanceService leaveBalanceService;
+    private final LeaveApprovalTransactionService leaveApprovalTransactionService;
 
     // Intentionally not wrapping this method in tenantTransactionManager:
     // the flow performs master-DB role lookup + tenant-DB write, and nesting different
@@ -45,6 +48,10 @@ public class LeaveService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "From date cannot be after to date");
         }
 
+        int daysRequested = calculateDaysRequested(request);
+        UUID leaveTypeId = leaveBalanceService.resolveLeaveTypeId(request.leaveTypeId());
+        leaveBalanceService.ensureSufficientBalance(actor.userId(), leaveTypeId, daysRequested);
+
         if (actor.userId().equals(request.assignedToUserId())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Leave request cannot be assigned to self");
         }
@@ -56,8 +63,10 @@ public class LeaveService {
                 .id(UUID.randomUUID())
                 .userId(actor.userId())
                 .assignedToUserId(request.assignedToUserId())
+                .leaveTypeId(leaveTypeId)
                 .fromDate(request.fromDate())
                 .toDate(request.toDate())
+                .daysRequested(daysRequested)
                 .status(LeaveStatus.PENDING)
                 .build());
 
@@ -104,10 +113,14 @@ public class LeaveService {
         }
 
         UserEntity applicant = tenantUserLookupService.getTenantUser(leaveRequest.getUserId(), tenantId);
-        validateApprovalHierarchy(applicant.getRole(), actor.role());
 
-        leaveRequest.setStatus(request.status());
-        LeaveRequestEntity updated = leaveRequestRepository.save(leaveRequest);
+        LeaveRequestEntity updated = leaveApprovalTransactionService.updateStatusWithLock(
+                leaveId,
+                actor.userId(),
+                actor.role(),
+                applicant.getRole(),
+                request.status()
+        );
         return toResponse(updated);
     }
 
@@ -129,6 +142,14 @@ public class LeaveService {
         return actor.tenantId();
     }
 
+    private int calculateDaysRequested(CreateLeaveRequest request) {
+        long days = ChronoUnit.DAYS.between(request.fromDate(), request.toDate()) + 1;
+        if (days <= 0 || days > Integer.MAX_VALUE) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid leave duration");
+        }
+        return (int) days;
+    }
+
     private void validateAssignmentHierarchy(Role requesterRole, Role assignedLeaderRole) {
         if (requesterRole == Role.EMPLOYEE && assignedLeaderRole == Role.HR) {
             return;
@@ -144,28 +165,15 @@ public class LeaveService {
         );
     }
 
-    private void validateApprovalHierarchy(Role applicantRole, Role approverRole) {
-        if (applicantRole == Role.EMPLOYEE && approverRole == Role.HR) {
-            return;
-        }
-
-        if (applicantRole == Role.HR && approverRole == Role.ADMIN) {
-            return;
-        }
-
-        throw new ApiException(
-                HttpStatus.FORBIDDEN,
-                "Invalid approval hierarchy. HR approves EMPLOYEE leaves, ADMIN approves HR leaves"
-        );
-    }
-
     private LeaveResponse toResponse(LeaveRequestEntity leaveRequest) {
         return LeaveResponse.builder()
                 .id(leaveRequest.getId())
                 .userId(leaveRequest.getUserId())
                 .assignedToUserId(leaveRequest.getAssignedToUserId())
+                .leaveTypeId(leaveRequest.getLeaveTypeId())
                 .fromDate(leaveRequest.getFromDate())
                 .toDate(leaveRequest.getToDate())
+                .daysRequested(leaveRequest.getDaysRequested())
                 .status(leaveRequest.getStatus())
                 .build();
     }

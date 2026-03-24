@@ -1,24 +1,24 @@
 # HRMS API Endpoint Reference
 
-This document describes all currently implemented endpoints, why each endpoint exists, and request/response contracts.
+This document describes the current endpoint contracts in the codebase (Phase 1 + Phase 2).
 
 ## Global Rules
 
-- Base URL: `http://localhost:8080`
+- Base URL: `http://localhost:8080` (or configured server port)
 - Authentication: `Bearer <JWT>` for all endpoints except `POST /auth/login`
 - Content type: `application/json`
 
 ## Tenant Enforcement
 
-- Tenant context not required: `/auth/**`, `/tenants/**`, `/profile/**`
-- Tenant context required: everything else
-- `SUPER_ADMIN` can access only `/auth/**`, `/tenants/**`, `/profile/**`
+- Tenant context not required: `/auth/**`, `/tenants/**`, `/profile/**`, `/super-admin/**`
+- Tenant context required: all other endpoints
+- `SUPER_ADMIN` can access only `/auth/**`, `/tenants/**`, `/profile/**`, `/super-admin/**`
 
 ## Common Error Format
 
 ```json
 {
-  "timestamp": "2026-03-22T12:00:00Z",
+  "timestamp": "2026-03-23T12:00:00Z",
   "status": 400,
   "error": "Bad Request",
   "message": "Validation message",
@@ -26,15 +26,9 @@ This document describes all currently implemented endpoints, why each endpoint e
 }
 ```
 
-## 1) Login
+## 1) Authentication
 
 ### `POST /auth/login`
-
-Why needed:
-- Authenticates user and returns JWT with role + tenant routing claims.
-
-Auth:
-- Public
 
 Request:
 ```json
@@ -58,19 +52,27 @@ Success (200):
   "role": "ADMIN",
   "tenantId": "5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
   "databaseName": "tenant_5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
-  "isFirstLogin": true
+  "isFirstLogin": true,
+  "mustChangePassword": false
 }
 ```
 
+### `POST /auth/reset-password` (Any authenticated role)
+
+Request:
+```json
+{
+  "newPassword": "New@123!"
+}
+```
+
+Notes:
+- Requires valid JWT.
+- Clears `mustChangePassword` after successful reset.
+
 ## 2) Tenant Onboarding
 
-### `POST /tenants`
-
-Why needed:
-- Creates a tenant end-to-end: DB creation, tenant migration, tenant record, sequence row, and first ADMIN user.
-
-Auth:
-- `SUPER_ADMIN` only
+### `POST /tenants` (SUPER_ADMIN)
 
 Request:
 ```json
@@ -90,21 +92,15 @@ Success (201):
   "name": "Acme Corp",
   "tenantCode": "ACME",
   "databaseName": "tenant_5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
-  "createdAt": "2026-03-22T12:00:00Z",
+  "createdAt": "2026-03-23T12:00:00Z",
   "adminUserId": "ACME-0001",
   "adminEmail": "owner@acme.com"
 }
 ```
 
-## 3) Create User
+## 3) User Management
 
-### `POST /users`
-
-Why needed:
-- Creates HR/EMPLOYEE users inside caller tenant with role hierarchy enforcement.
-
-Auth:
-- `ADMIN`, `HR`
+### `POST /users` (ADMIN, HR)
 
 Request:
 ```json
@@ -112,6 +108,7 @@ Request:
   "email": "emp1@acme.com",
   "password": "Emp@123!",
   "role": "EMPLOYEE",
+  "joiningDate": "2026-03-01",
   "designation": "Software Engineer"
 }
 ```
@@ -119,87 +116,35 @@ Request:
 Rules:
 - ADMIN can create `HR`, `EMPLOYEE`
 - HR can create `EMPLOYEE`
-- Tenant is always taken from authenticated user context (cannot be spoofed)
-- User IDs are generated as `<TENANT_CODE>-NNNN` (example `ACME-0007`)
+- User ID is generated (`<TENANT_CODE>-NNNN`)
+- `joiningDate` defaults to current date if omitted
 
-Success (201):
-```json
-{
-  "id": "ACME-0007",
-  "email": "emp1@acme.com",
-  "tenantId": "5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
-  "role": "EMPLOYEE",
-  "designation": "Software Engineer",
-  "isFirstLogin": true,
-  "createdAt": "2026-03-22T12:05:00Z"
-}
-```
+### `GET /users` (ADMIN, HR)
 
-## 4) Get Users
+### `GET /users/hr` (ADMIN, HR, EMPLOYEE)
 
-### `GET /users`
-
-Why needed:
-- Returns tenant-scoped user directory for ADMIN/HR operations.
-
-Auth:
-- `ADMIN`, `HR`
-
-Success (200):
+Response:
 ```json
 [
   {
     "id": "ACME-0002",
-    "email": "hr@acme.com",
-    "tenantId": "5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
-    "role": "HR",
-    "designation": "HR Manager",
-    "isFirstLogin": true,
-    "createdAt": "2026-03-22T12:05:00Z"
+    "name": "HR Manager",
+    "email": "hr@acme.com"
   }
 ]
 ```
 
-## 5) Update User
+### `PUT /users/{id}` (ADMIN only)
 
-### `PUT /users/{id}`
+### `PUT /users/{id}/expire-password` (ADMIN only)
 
-Why needed:
-- Allows ADMIN to maintain role/designation of users in the same tenant.
+Behavior:
+- Sets temporary password to `password` (BCrypt hashed in DB).
+- Sets `mustChangePassword = true`.
 
-Auth:
-- `ADMIN` only
+## 4) Profile Management
 
-Request:
-```json
-{
-  "role": "EMPLOYEE",
-  "designation": "Senior Software Engineer"
-}
-```
-
-Success (200):
-```json
-{
-  "id": "ACME-0007",
-  "email": "emp1@acme.com",
-  "tenantId": "5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
-  "role": "EMPLOYEE",
-  "designation": "Senior Software Engineer",
-  "isFirstLogin": true,
-  "createdAt": "2026-03-22T12:05:00Z"
-}
-```
-
-## 6) Change Own Password
-
-### `PUT /profile/password`
-
-Why needed:
-- Self-service password reset flow for all logged-in users.
-
-Auth:
-- Any authenticated role (`SUPER_ADMIN`, `ADMIN`, `HR`, `EMPLOYEE`)
+### `PUT /profile/password` (Any authenticated role)
 
 Request:
 ```json
@@ -209,115 +154,220 @@ Request:
 }
 ```
 
-Rules:
-- Old password must match
-- New password must be strong
-- New password cannot equal old password
-- On success, `isFirstLogin` is set to `false`
+## 5) Leave Requests
 
-Success (200):
-```json
-{
-  "message": "Password updated successfully"
-}
-```
-
-## 7) Apply Leave
-
-### `POST /leaves`
-
-Why needed:
-- EMPLOYEE/HR creates a leave request and assigns to immediate leader.
-
-Auth:
-- `EMPLOYEE`, `HR`
+### `POST /leaves` (EMPLOYEE, HR)
 
 Request:
 ```json
 {
   "fromDate": "2026-04-10",
   "toDate": "2026-04-12",
+  "leaveTypeId": "f2d75ef3-3bb1-4ad0-a427-1f81cbf12086",
   "assignedToUserId": "ACME-0002"
 }
 ```
 
+Notes:
+- `leaveTypeId` is mandatory.
+- Balance is validated at apply time and revalidated on approval.
+
+### `GET /leaves` (EMPLOYEE, HR, ADMIN)
+
+### `PUT /leaves/{id}/status` (HR, ADMIN)
+
 Rules:
-- EMPLOYEE can assign only to `HR`
-- HR can assign only to `ADMIN`
-- Self-assignment blocked
+- Only assigned leader can approve/reject
+- HR approves EMPLOYEE leaves
+- ADMIN approves HR leaves
 
-Success (201):
-```json
-{
-  "id": "8a8c8946-dd14-4568-8b5a-315dc2bd60fa",
-  "userId": "ACME-0007",
-  "assignedToUserId": "ACME-0002",
-  "fromDate": "2026-04-10",
-  "toDate": "2026-04-12",
-  "status": "PENDING"
-}
-```
+## 6) Leave Policy & Balance
 
-## 8) Get Leaves
+### `GET /leave-types` (ADMIN, HR, EMPLOYEE)
 
-### `GET /leaves`
+Notes:
+- ADMIN gets all leave types (active + inactive).
+- HR and EMPLOYEE get only active leave types.
 
-Why needed:
-- Returns leave visibility by role responsibility.
-
-Auth:
-- `EMPLOYEE`, `HR`, `ADMIN`
-
-Visibility:
-- EMPLOYEE: own leaves
-- HR: own leaves + leaves assigned to them
-- ADMIN: leaves assigned to them
-
-Success (200):
-```json
-[
-  {
-    "id": "8a8c8946-dd14-4568-8b5a-315dc2bd60fa",
-    "userId": "ACME-0007",
-    "assignedToUserId": "ACME-0002",
-    "fromDate": "2026-04-10",
-    "toDate": "2026-04-12",
-    "status": "PENDING"
-  }
-]
-```
-
-## 9) Approve/Reject Leave
-
-### `PUT /leaves/{id}/status`
-
-Why needed:
-- Assigned leader approves/rejects leave.
-
-Auth:
-- `HR`, `ADMIN`
+### `POST /leave-types` (ADMIN)
 
 Request:
 ```json
 {
-  "status": "APPROVED"
+  "name": "ANNUAL",
+  "annualLimit": 24,
+  "isActive": true
 }
 ```
 
-Rules:
-- Only `assignedToUserId` can update status
-- `PENDING` not allowed in update
-- HR approves EMPLOYEE leave
-- ADMIN approves HR leave
+### `PUT /leave-types/{id}` (ADMIN)
 
-Success (200):
+Request (partial update supported):
 ```json
 {
-  "id": "8a8c8946-dd14-4568-8b5a-315dc2bd60fa",
-  "userId": "ACME-0007",
-  "assignedToUserId": "ACME-0002",
-  "fromDate": "2026-04-10",
-  "toDate": "2026-04-12",
-  "status": "APPROVED"
+  "name": "SICK",
+  "annualLimit": 12,
+  "isActive": false
 }
 ```
+
+### `GET /leave-balance/me` (HR, EMPLOYEE)
+
+Returns leave balances for all tenant leave types. If a balance row is missing for a leave type, the API still returns that leave type with `0` values instead of skipping it.
+
+Response:
+```json
+[
+  {
+    "leaveTypeId": "f2d75ef3-3bb1-4ad0-a427-1f81cbf12086",
+    "leaveTypeName": "CASUAL",
+    "total": 12,
+    "used": 2,
+    "remaining": 10
+  },
+  {
+    "leaveTypeId": "1a799810-f668-4fb9-8a25-f267f1fc16d7",
+    "leaveTypeName": "SICK",
+    "total": 12,
+    "used": 0,
+    "remaining": 12
+  }
+]
+```
+
+### `PUT /leave-balance/{userId}` (HR)
+
+Request:
+```json
+{
+  "leaveTypeId": "f2d75ef3-3bb1-4ad0-a427-1f81cbf12086",
+  "total": 20,
+  "used": 5
+}
+```
+
+### `POST /admin/recalculate-leave-balances` (ADMIN)
+
+Rebuilds leave balances for all users in the current tenant using the latest leave types and proration logic.
+
+Request:
+```http
+POST /admin/recalculate-leave-balances
+Authorization: Bearer <jwt>
+```
+
+Response:
+```json
+{
+  "message": "Leave balances recalculated successfully"
+}
+```
+
+## 7) Attendance
+
+### `POST /attendance/clock-in` (EMPLOYEE, HR)
+
+### `POST /attendance/clock-out` (EMPLOYEE, HR)
+
+### `GET /attendance/me` (EMPLOYEE, HR, ADMIN)
+
+Optional query:
+- `fromDate=YYYY-MM-DD`
+- `toDate=YYYY-MM-DD`
+
+### `GET /attendance/me/today` (EMPLOYEE, HR, ADMIN)
+
+Response:
+```json
+{
+  "id": "c5b4dd89-6f5f-4f1c-a6e9-bc4f5e2b6c8a",
+  "userId": "ACME-0007",
+  "date": "2026-03-23",
+  "clockInTime": "2026-03-23T09:15:00",
+  "clockOutTime": null,
+  "workedHours": 0.00,
+  "status": "HALF_DAY"
+}
+```
+
+### `GET /attendance/report` (EMPLOYEE, HR)
+
+Role behavior:
+- EMPLOYEE: own attendance report only.
+- HR: own attendance report only.
+- ADMIN: no attendance analytics access.
+
+Query params:
+- `from=YYYY-MM-DD` (optional)
+- `to=YYYY-MM-DD` (optional)
+- If either `from` or `to` is missing, both default to current date.
+
+Sample request:
+```http
+GET /attendance/report?from=2026-03-01&to=2026-03-23
+Authorization: Bearer <jwt>
+```
+
+Response:
+```json
+{
+  "present": 12,
+  "halfDay": 3,
+  "absent": 8
+}
+```
+
+### `GET /attendance/me/monthly` (EMPLOYEE, HR)
+
+Returns current-month attendance analytics for the logged-in user.
+
+Sample request:
+```http
+GET /attendance/me/monthly
+Authorization: Bearer <jwt>
+```
+
+Response:
+```json
+{
+  "present": 12,
+  "halfDay": 3,
+  "absent": 2
+}
+```
+
+### `GET /attendance` (HR, ADMIN)
+
+Optional query:
+- `date=YYYY-MM-DD`
+- `userId=ACME-0007`
+
+Notes:
+- For `HR`, team attendance is restricted to current date only.
+- For `ADMIN`, existing date-based filters remain available.
+
+## 8) Dashboard
+
+### `GET /dashboard` (ADMIN, HR, EMPLOYEE)
+
+Role-specific response:
+- ADMIN: `totalEmployees`, `todayAttendanceCount`, `pendingLeaves`
+- HR: `teamAttendance`, `pendingApprovals`
+- EMPLOYEE: `leaveBalanceSummary`, `recentAttendance`
+
+## 9) Super Admin Analytics
+
+### `GET /super-admin/tenants` (SUPER_ADMIN)
+
+Returns per-tenant:
+- `tenantId`, `tenantName`, `tenantCode`
+- `totalUsers`, `adminCount`, `hrCount`, `employeeCount`
+
+### `GET /super-admin/stats` (SUPER_ADMIN)
+
+Returns:
+- `totalTenants`, `totalUsers`, `avgUsersPerTenant`
+
+### `GET /super-admin/tenants/{tenantId}/users?page=0&size=20` (SUPER_ADMIN)
+
+Returns paginated tenant users from master DB.

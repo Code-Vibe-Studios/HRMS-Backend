@@ -12,14 +12,19 @@ import com.hrms.master.repository.TenantRepository;
 import com.hrms.master.repository.UserRepository;
 import com.hrms.master.service.TenantSequenceService;
 import com.hrms.modules.user.dto.CreateUserRequest;
+import com.hrms.modules.user.dto.HrUserOptionResponse;
+import com.hrms.modules.user.dto.UserActionResponse;
 import com.hrms.modules.user.dto.UserResponse;
 import com.hrms.modules.user.dto.UserUpdateRequest;
+import com.hrms.modules.user.event.UserCreatedEvent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -35,6 +40,7 @@ public class UserService {
     private final TenantRepository tenantRepository;
     private final TenantSequenceService tenantSequenceService;
     private final PasswordEncoder passwordEncoder;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     @Transactional(transactionManager = "masterTransactionManager")
     public UserResponse createUser(CreateUserRequest request) {
@@ -44,6 +50,10 @@ public class UserService {
 
         validateRoleAssignment(actor.role(), request.role());
         PasswordPolicyValidator.validateStrongPassword(request.password());
+        LocalDate joiningDate = request.joiningDate() != null ? request.joiningDate() : LocalDate.now();
+        if (joiningDate.isAfter(LocalDate.now())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "joiningDate cannot be in the future");
+        }
 
         if (userRepository.existsByEmailAndTenantId(request.email(), tenantId)) {
             throw new ApiException(HttpStatus.CONFLICT, "Email already exists in this tenant");
@@ -62,8 +72,11 @@ public class UserService {
                 .tenantId(tenantId)
                 .role(request.role())
                 .designation(request.designation())
+                .joiningDate(joiningDate)
                 .isFirstLogin(true)
                 .build());
+
+        applicationEventPublisher.publishEvent(new UserCreatedEvent(tenantId, newUser.getId(), joiningDate));
 
         return toResponse(newUser);
     }
@@ -77,6 +90,41 @@ public class UserService {
                 .stream()
                 .map(this::toResponse)
                 .toList();
+    }
+
+    @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
+    public List<HrUserOptionResponse> getHrUsers() {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        UUID tenantId = requireTenantContext(actor);
+
+        return userRepository.findAllByTenantIdAndRoleOrderByEmailAsc(tenantId, Role.HR)
+                .stream()
+                .map(user -> HrUserOptionResponse.builder()
+                        .id(user.getId())
+                        // Current schema has no dedicated full-name column; designation is used as display name.
+                        .name(user.getDesignation())
+                        .email(user.getEmail())
+                        .build())
+                .toList();
+    }
+
+    @Transactional(transactionManager = "masterTransactionManager")
+    public UserActionResponse expirePassword(String userId) {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        UUID tenantId = requireTenantContext(actor);
+
+        if (actor.role() != Role.ADMIN) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only ADMIN can expire password");
+        }
+
+        UserEntity target = userRepository.findByIdAndTenantId(userId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        target.setPassword(passwordEncoder.encode("password"));
+        target.setMustChangePassword(true);
+        userRepository.save(target);
+
+        return new UserActionResponse("Password expired successfully");
     }
 
     @Transactional(transactionManager = "masterTransactionManager")
@@ -130,6 +178,7 @@ public class UserService {
                 .tenantId(entity.getTenantId())
                 .role(entity.getRole())
                 .designation(entity.getDesignation())
+                .joiningDate(entity.getJoiningDate())
                 .isFirstLogin(entity.isFirstLogin())
                 .createdAt(entity.getCreatedAt())
                 .build();

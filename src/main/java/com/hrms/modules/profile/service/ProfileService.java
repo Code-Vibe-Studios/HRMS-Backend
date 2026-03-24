@@ -40,6 +40,7 @@ public class ProfileService {
         PasswordPolicyValidator.validateStrongPassword(request.newPassword());
 
         user.setPassword(passwordEncoder.encode(request.newPassword()));
+        user.setMustChangePassword(false);
         user.setFirstLogin(false);
         userRepository.save(user);
 

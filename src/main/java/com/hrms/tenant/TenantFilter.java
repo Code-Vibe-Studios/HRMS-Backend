@@ -58,7 +58,7 @@ public class TenantFilter extends OncePerRequestFilter {
         if (currentUser != null && currentUser.role() == Role.SUPER_ADMIN && !isSuperAdminAllowedPath(requestPath)) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN,
-                    "SUPER_ADMIN can only access /auth, /tenants, and /profile endpoints"
+                    "SUPER_ADMIN can only access /auth, /tenants, /profile, and /super-admin endpoints"
             );
         }
     }
@@ -78,11 +78,17 @@ public class TenantFilter extends OncePerRequestFilter {
             return false;
         }
         String path = extractPath(request);
-        return !(path.startsWith("/auth") || path.startsWith("/tenants") || path.startsWith("/profile"));
+        return !(path.startsWith("/auth")
+                || path.startsWith("/tenants")
+                || path.startsWith("/profile")
+                || path.startsWith("/super-admin"));
     }
 
     private boolean isSuperAdminAllowedPath(String path) {
-        return path.startsWith("/auth") || path.startsWith("/tenants") || path.startsWith("/profile");
+        return path.startsWith("/auth")
+                || path.startsWith("/tenants")
+                || path.startsWith("/profile")
+                || path.startsWith("/super-admin");
     }
 
     private String extractPath(HttpServletRequest request) {

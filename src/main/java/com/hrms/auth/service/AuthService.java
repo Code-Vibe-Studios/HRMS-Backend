@@ -2,11 +2,15 @@ package com.hrms.auth.service;
 
 import com.hrms.auth.dto.AuthResponse;
 import com.hrms.auth.dto.LoginRequest;
+import com.hrms.auth.dto.ResetPasswordRequest;
+import com.hrms.auth.dto.ResetPasswordResponse;
 import com.hrms.auth.security.AuthenticatedUser;
 import com.hrms.auth.security.JwtService;
+import com.hrms.auth.security.SecurityUtils;
 import com.hrms.common.enums.Role;
 import com.hrms.common.exception.ApiException;
 import com.hrms.common.exception.ResourceNotFoundException;
+import com.hrms.common.validation.PasswordPolicyValidator;
 import com.hrms.master.entity.TenantEntity;
 import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.TenantRepository;
@@ -61,7 +65,28 @@ public class AuthService {
                 .tenantId(user.getTenantId())
                 .databaseName(databaseName)
                 .isFirstLogin(user.isFirstLogin())
+                .mustChangePassword(user.isMustChangePassword())
                 .build();
+    }
+
+    @Transactional(transactionManager = "masterTransactionManager")
+    public ResetPasswordResponse resetPassword(ResetPasswordRequest request) {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+
+        UserEntity user = userRepository.findById(actor.userId())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        PasswordPolicyValidator.validateStrongPassword(request.newPassword());
+        if (passwordEncoder.matches(request.newPassword(), user.getPassword())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "New password must be different from current password");
+        }
+
+        user.setPassword(passwordEncoder.encode(request.newPassword()));
+        user.setMustChangePassword(false);
+        user.setFirstLogin(false);
+        userRepository.save(user);
+
+        return new ResetPasswordResponse("Password reset successfully");
     }
 
     private UserEntity resolveUserForLogin(LoginRequest request) {

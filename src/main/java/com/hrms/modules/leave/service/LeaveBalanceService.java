@@ -1,0 +1,150 @@
+package com.hrms.modules.leave.service;
+
+import com.hrms.auth.security.AuthenticatedUser;
+import com.hrms.auth.security.SecurityUtils;
+import com.hrms.common.enums.Role;
+import com.hrms.common.exception.ApiException;
+import com.hrms.common.exception.ResourceNotFoundException;
+import com.hrms.modules.leave.dto.LeaveBalanceOverrideRequest;
+import com.hrms.modules.leave.dto.LeaveBalanceResponse;
+import com.hrms.modules.leave.entity.LeaveBalanceEntity;
+import com.hrms.modules.leave.entity.LeaveTypeEntity;
+import com.hrms.modules.leave.repository.LeaveBalanceRepository;
+import com.hrms.modules.leave.repository.LeaveTypeRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class LeaveBalanceService {
+
+    private final LeaveBalanceRepository leaveBalanceRepository;
+    private final LeaveTypeRepository leaveTypeRepository;
+
+    @Transactional(readOnly = true, transactionManager = "tenantTransactionManager")
+    public List<LeaveBalanceResponse> getMyBalance() {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        ensureTenantUser(actor);
+        if (actor.role() == Role.ADMIN) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "ADMIN cannot access personal leave balance");
+        }
+
+        List<LeaveTypeEntity> activeLeaveTypes = leaveTypeRepository.findAllByOrderByNameAsc();
+        Map<UUID, LeaveBalanceEntity> balancesByType = leaveBalanceRepository.findAllByUserIdOrderByCreatedAtDesc(actor.userId())
+                .stream()
+                .collect(Collectors.toMap(LeaveBalanceEntity::getLeaveTypeId, balance -> balance, (left, right) -> left));
+
+        return activeLeaveTypes.stream()
+                .map(leaveType -> {
+                    LeaveBalanceEntity balance = balancesByType.get(leaveType.getId());
+                    if (balance == null) {
+                        return LeaveBalanceResponse.builder()
+                                .leaveTypeId(leaveType.getId())
+                                .leaveTypeName(leaveType.getName())
+                                .total(0)
+                                .used(0)
+                                .remaining(0)
+                                .build();
+                    }
+                    return toResponse(balance, leaveType.getName());
+                })
+                .toList();
+    }
+
+    @Transactional(transactionManager = "tenantTransactionManager")
+    public LeaveBalanceResponse overrideBalance(String userId, LeaveBalanceOverrideRequest request) {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        ensureTenantUser(actor);
+        ensureRole(actor, Role.HR);
+
+        if (request.used() > request.total()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "used cannot be greater than total");
+        }
+
+        LeaveTypeEntity leaveType = leaveTypeRepository.findById(request.leaveTypeId())
+                .orElseThrow(() -> new ResourceNotFoundException("Leave type not found"));
+
+        LeaveBalanceEntity balance = leaveBalanceRepository.findByUserIdAndLeaveTypeIdForUpdate(userId, request.leaveTypeId())
+                .orElseGet(() -> LeaveBalanceEntity.builder()
+                        .id(UUID.randomUUID())
+                        .userId(userId)
+                        .leaveTypeId(request.leaveTypeId())
+                        .build());
+
+        int remaining = request.total() - request.used();
+        balance.setTotal(request.total());
+        balance.setUsed(request.used());
+        balance.setRemaining(remaining);
+
+        LeaveBalanceEntity saved = leaveBalanceRepository.save(balance);
+        return toResponse(saved, leaveType.getName());
+    }
+
+    @Transactional(readOnly = true, transactionManager = "tenantTransactionManager")
+    public UUID resolveLeaveTypeId(UUID requestedLeaveTypeId) {
+        if (requestedLeaveTypeId == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "leaveTypeId is required");
+        }
+        leaveTypeRepository.findByIdAndIsActiveTrue(requestedLeaveTypeId)
+                .orElseThrow(() -> new ResourceNotFoundException("Leave type not found or inactive"));
+        return requestedLeaveTypeId;
+    }
+
+    @Transactional(readOnly = true, transactionManager = "tenantTransactionManager")
+    public void ensureSufficientBalance(String userId, UUID leaveTypeId, int daysRequested) {
+        LeaveBalanceEntity balance = leaveBalanceRepository.findByUserIdAndLeaveTypeId(userId, leaveTypeId)
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Leave balance not initialized for user"));
+
+        if (balance.getRemaining() < daysRequested) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Insufficient leave balance");
+        }
+    }
+
+    @Transactional(transactionManager = "tenantTransactionManager", propagation = Propagation.MANDATORY)
+    public void deductBalanceInCurrentTransaction(String userId, UUID leaveTypeId, int daysRequested) {
+        if (leaveTypeId == null) {
+            return;
+        }
+
+        LeaveBalanceEntity balance = leaveBalanceRepository.findByUserIdAndLeaveTypeIdForUpdate(userId, leaveTypeId)
+                .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Leave balance not initialized for user"));
+
+        if (balance.getRemaining() < daysRequested) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Insufficient leave balance");
+        }
+
+        balance.setUsed(balance.getUsed() + daysRequested);
+        balance.setRemaining(balance.getRemaining() - daysRequested);
+        leaveBalanceRepository.save(balance);
+    }
+
+    private LeaveBalanceResponse toResponse(LeaveBalanceEntity balance, String leaveTypeName) {
+        return LeaveBalanceResponse.builder()
+                .leaveTypeId(balance.getLeaveTypeId())
+                .leaveTypeName(leaveTypeName)
+                .total(balance.getTotal())
+                .used(balance.getUsed())
+                .remaining(balance.getRemaining())
+                .build();
+    }
+
+    private void ensureTenantUser(AuthenticatedUser actor) {
+        if (actor.tenantId() == null) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Operation is only allowed for tenant users");
+        }
+    }
+
+    private void ensureRole(AuthenticatedUser actor, Role expectedRole) {
+        if (actor.role() != expectedRole) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Insufficient permission");
+        }
+    }
+}

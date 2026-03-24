@@ -11,8 +11,10 @@ public record LeaveResponse(
         UUID id,
         String userId,
         String assignedToUserId,
+        UUID leaveTypeId,
         LocalDate fromDate,
         LocalDate toDate,
+        Integer daysRequested,
         LeaveStatus status
 ) {
 }

@@ -21,7 +21,10 @@ import java.util.Map;
 @Configuration
 @RequiredArgsConstructor
 @EnableJpaRepositories(
-        basePackages = "com.hrms.modules.leave.repository",
+        basePackages = {
+                "com.hrms.modules.leave.repository",
+                "com.hrms.modules.attendance.repository"
+        },
         entityManagerFactoryRef = "tenantEntityManagerFactory",
         transactionManagerRef = "tenantTransactionManager"
 )
@@ -47,7 +50,10 @@ public class TenantJpaConfig {
 
         return builder
                 .dataSource(dataSource)
-                .packages("com.hrms.modules.leave.entity")
+                .packages(
+                        "com.hrms.modules.leave.entity",
+                        "com.hrms.modules.attendance.entity"
+                )
                 .persistenceUnit("tenant")
                 .properties(properties)
                 .build();

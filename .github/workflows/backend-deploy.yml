@@ -1,0 +1,179 @@
+name: Backend Deploy
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hrms-backend-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and Deploy Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Build application
+        run: |
+          set -Eeuo pipefail
+          echo "::group::Maven build"
+          mvn --batch-mode --errors --no-transfer-progress clean package -DskipTests
+          echo "::endgroup::"
+
+      - name: Locate packaged JAR
+        id: artifact
+        run: |
+          set -Eeuo pipefail
+          mapfile -t jars < <(find target -maxdepth 1 -type f -name '*.jar' ! -name '*.jar.original' | sort)
+
+          if [[ "${#jars[@]}" -eq 0 ]]; then
+            echo "No deployable JAR found in target/."
+            exit 1
+          fi
+
+          if [[ "${#jars[@]}" -gt 1 ]]; then
+            echo "Expected exactly one deployable JAR in target/, found ${#jars[@]}:"
+            printf ' - %s\n' "${jars[@]}"
+            exit 1
+          fi
+
+          echo "jar_path=${jars[0]}" >> "$GITHUB_OUTPUT"
+          echo "Resolved artifact: ${jars[0]}"
+
+      - name: Configure SSH
+        env:
+          BACKEND_HOST: ${{ secrets.BACKEND_HOST }}
+          BACKEND_SSH_KEY: ${{ secrets.BACKEND_SSH_KEY }}
+        run: |
+          set -Eeuo pipefail
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$BACKEND_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/backend_deploy_key"
+          chmod 600 "$HOME/.ssh/backend_deploy_key"
+          ssh-keyscan -H -T 30 "$BACKEND_HOST" >> "$HOME/.ssh/known_hosts"
+          chmod 644 "$HOME/.ssh/known_hosts"
+          echo "SSH configuration prepared for $BACKEND_HOST"
+
+      - name: Upload release artifact
+        env:
+          BACKEND_HOST: ${{ secrets.BACKEND_HOST }}
+          BACKEND_USER: ${{ secrets.BACKEND_USER }}
+          JAR_PATH: ${{ steps.artifact.outputs.jar_path }}
+        run: |
+          set -Eeuo pipefail
+          remote_upload="/tmp/hrms-backend-${GITHUB_SHA}.jar"
+          ssh_opts=(
+            -i "$HOME/.ssh/backend_deploy_key"
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts"
+          )
+
+          echo "::group::Upload artifact"
+          echo "Uploading ${JAR_PATH} to ${BACKEND_USER}@${BACKEND_HOST}:${remote_upload}"
+          scp "${ssh_opts[@]}" "$JAR_PATH" "${BACKEND_USER}@${BACKEND_HOST}:${remote_upload}"
+          echo "::endgroup::"
+
+      - name: Deploy on server
+        env:
+          BACKEND_HOST: ${{ secrets.BACKEND_HOST }}
+          BACKEND_USER: ${{ secrets.BACKEND_USER }}
+        run: |
+          set -Eeuo pipefail
+          remote_upload="/tmp/hrms-backend-${GITHUB_SHA}.jar"
+          ssh_opts=(
+            -i "$HOME/.ssh/backend_deploy_key"
+            -o BatchMode=yes
+            -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts"
+          )
+
+          echo "::group::Remote deployment"
+          ssh "${ssh_opts[@]}" "${BACKEND_USER}@${BACKEND_HOST}" "REMOTE_UPLOAD='${remote_upload}' RELEASE_SHA='${GITHUB_SHA}' bash -se" <<'EOF'
+          set -Eeuo pipefail
+
+          SERVICE_NAME="hrms"
+          TARGET_DIR="/opt/hrms"
+          TARGET_JAR="$TARGET_DIR/app.jar"
+          STAGED_JAR="$TARGET_DIR/app.jar.${RELEASE_SHA}.tmp"
+          BACKUP_JAR="$TARGET_DIR/app.jar.previous"
+
+          sudo_cmd() {
+            sudo -n "$@"
+          }
+
+          cleanup() {
+            rm -f "$REMOTE_UPLOAD" || true
+            sudo_cmd rm -f "$STAGED_JAR" || true
+          }
+
+          rollback() {
+            local exit_code=$?
+            trap - ERR
+            echo "[remote] Deployment failed with exit code ${exit_code}"
+
+            if sudo_cmd test -f "$BACKUP_JAR"; then
+              echo "[remote] Restoring previous release"
+              sudo_cmd mv -f "$BACKUP_JAR" "$TARGET_JAR"
+              echo "[remote] Restarting previous release"
+              sudo_cmd systemctl start "$SERVICE_NAME" || true
+            elif sudo_cmd test -f "$TARGET_JAR"; then
+              echo "[remote] Re-starting existing release"
+              sudo_cmd systemctl start "$SERVICE_NAME" || true
+            fi
+
+            exit "$exit_code"
+          }
+
+          trap cleanup EXIT
+          trap rollback ERR
+
+          if [[ ! -f "$REMOTE_UPLOAD" ]]; then
+            echo "[remote] Uploaded artifact not found at $REMOTE_UPLOAD"
+            exit 1
+          fi
+
+          echo "[remote] Stopping $SERVICE_NAME"
+          sudo_cmd systemctl stop "$SERVICE_NAME"
+
+          if sudo_cmd test -f "$TARGET_JAR"; then
+            echo "[remote] Backing up current release"
+            sudo_cmd cp -fp "$TARGET_JAR" "$BACKUP_JAR"
+          fi
+
+          echo "[remote] Staging new release"
+          sudo_cmd install -D -m 0644 "$REMOTE_UPLOAD" "$STAGED_JAR"
+
+          echo "[remote] Activating new release"
+          sudo_cmd mv -f "$STAGED_JAR" "$TARGET_JAR"
+
+          echo "[remote] Starting $SERVICE_NAME"
+          sudo_cmd systemctl start "$SERVICE_NAME"
+
+          echo "[remote] Verifying service status"
+          sudo_cmd systemctl status "$SERVICE_NAME" --no-pager --full
+
+          if sudo_cmd test -f "$BACKUP_JAR"; then
+            sudo_cmd rm -f "$BACKUP_JAR"
+          fi
+          EOF
+          echo "::endgroup::"
