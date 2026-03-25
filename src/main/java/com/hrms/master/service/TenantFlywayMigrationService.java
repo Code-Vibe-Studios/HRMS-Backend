@@ -4,10 +4,12 @@ import com.hrms.common.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.flywaydb.core.Flyway;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -19,6 +21,9 @@ public class TenantFlywayMigrationService {
     private static final Pattern MYSQL_JDBC_URL = Pattern.compile("^(jdbc:mysql://[^/]+/)([^?]+)(\\?.*)?$");
 
     private final DataSourceProperties dataSourceProperties;
+
+    @Value("${app.multitenancy.master-catalog}")
+    private String masterCatalog;
 
     public void migrateTenantDatabase(String databaseName) {
         if (databaseName == null || databaseName.isBlank()) {
@@ -34,6 +39,7 @@ public class TenantFlywayMigrationService {
                         dataSourceProperties.determinePassword())
                 .baselineOnMigrate(true)
                 .locations("classpath:db/migration/tenant")
+                .placeholders(Map.of("master_catalog", masterCatalog))
                 .load();
 
         flyway.migrate();

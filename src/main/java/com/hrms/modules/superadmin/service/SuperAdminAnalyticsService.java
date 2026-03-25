@@ -92,6 +92,7 @@ public class SuperAdminAnalyticsService {
         return TenantUserResponse.builder()
                 .id(user.getId())
                 .email(user.getEmail())
+                .fullName(user.getFullName())
                 .tenantId(user.getTenantId())
                 .role(user.getRole())
                 .designation(user.getDesignation())

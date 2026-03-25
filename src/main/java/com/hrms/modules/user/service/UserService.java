@@ -14,6 +14,7 @@ import com.hrms.master.service.TenantSequenceService;
 import com.hrms.modules.leave.service.LeaveBalanceProvisioningService;
 import com.hrms.modules.user.dto.CreateUserRequest;
 import com.hrms.modules.user.dto.HrUserOptionResponse;
+import com.hrms.modules.user.dto.UserSearchResponse;
 import com.hrms.modules.user.dto.UserActionResponse;
 import com.hrms.modules.user.dto.UserResponse;
 import com.hrms.modules.user.dto.UserUpdateRequest;
@@ -72,6 +73,7 @@ public class UserService {
         UserEntity newUser = userRepository.save(UserEntity.builder()
                 .id(generatedUserId)
                 .email(request.email())
+                .fullName(normalizeFullName(request.fullName()))
                 .password(passwordEncoder.encode(request.password()))
                 .tenantId(tenantId)
                 .role(request.role())
@@ -80,7 +82,7 @@ public class UserService {
                 .isFirstLogin(true)
                 .build());
 
-        initializeLeaveBalances(newUser, tenant.getDatabaseName());
+        initializeLeaveBalances(newUser, tenant.getDatabaseName(), tenantId);
 
         return toResponse(newUser);
     }
@@ -105,10 +107,24 @@ public class UserService {
                 .stream()
                 .map(user -> HrUserOptionResponse.builder()
                         .id(user.getId())
-                        // Current schema has no dedicated full-name column; designation is used as display name.
-                        .name(user.getDesignation())
+                        .name(user.getFullName())
                         .email(user.getEmail())
                         .build())
+                .toList();
+    }
+
+    @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
+    public List<UserSearchResponse> searchUsers(String query) {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        UUID tenantId = requireTenantContext(actor);
+        String normalizedQuery = normalizeSearchQuery(query);
+
+        List<UserEntity> users = actor.role() == Role.ADMIN
+                ? userRepository.searchUsersForAdmin(tenantId, normalizedQuery, 10)
+                : userRepository.searchUsersForHr(tenantId, actor.userId(), normalizedQuery, 10);
+
+        return users.stream()
+                .map(user -> new UserSearchResponse(user.getId(), user.getFullName(), user.getEmail()))
                 .toList();
     }
 
@@ -146,6 +162,10 @@ public class UserService {
         if (request.role() != null) {
             validateRoleAssignment(actor.role(), request.role());
             target.setRole(request.role());
+        }
+
+        if (request.fullName() != null) {
+            target.setFullName(normalizeFullName(request.fullName()));
         }
 
         if (request.designation() != null && !request.designation().isBlank()) {
@@ -210,9 +230,10 @@ public class UserService {
         return target;
     }
 
-    private void initializeLeaveBalances(UserEntity user, String tenantDatabaseName) {
+    private void initializeLeaveBalances(UserEntity user, String tenantDatabaseName, UUID tenantId) {
         Runnable initializationTask = () -> createLeaveBalancesForUser(
                 tenantDatabaseName,
+                tenantId,
                 user.getId(),
                 user.getJoiningDate()
         );
@@ -230,7 +251,12 @@ public class UserService {
         initializationTask.run();
     }
 
-    private void createLeaveBalancesForUser(String tenantDatabaseName, String userId, LocalDate joiningDate) {
+    private void createLeaveBalancesForUser(
+            String tenantDatabaseName,
+            UUID tenantId,
+            String userId,
+            LocalDate joiningDate
+    ) {
         if (tenantDatabaseName == null || tenantDatabaseName.isBlank()) {
             log.warn("Skipping leave balance provisioning for user {} because tenant database is missing", userId);
             return;
@@ -240,6 +266,7 @@ public class UserService {
         try {
             TenantContext.setCurrentTenant(tenantDatabaseName);
             leaveBalanceProvisioningService.provisionBalancesForUser(
+                    tenantId,
                     userId,
                     joiningDate != null ? joiningDate : LocalDate.now()
             );
@@ -263,6 +290,7 @@ public class UserService {
         return UserResponse.builder()
                 .id(entity.getId())
                 .email(entity.getEmail())
+                .fullName(entity.getFullName())
                 .tenantId(entity.getTenantId())
                 .role(entity.getRole())
                 .designation(entity.getDesignation())
@@ -270,5 +298,24 @@ public class UserService {
                 .isFirstLogin(entity.isFirstLogin())
                 .createdAt(entity.getCreatedAt())
                 .build();
+    }
+
+    private String normalizeFullName(String fullName) {
+        if (fullName == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "fullName is required");
+        }
+
+        String normalized = fullName.trim();
+        if (normalized.length() < 2) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "fullName must be at least 2 characters");
+        }
+        return normalized;
+    }
+
+    private String normalizeSearchQuery(String query) {
+        if (query == null || query.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "q is required");
+        }
+        return "%" + query.trim() + "%";
     }
 }

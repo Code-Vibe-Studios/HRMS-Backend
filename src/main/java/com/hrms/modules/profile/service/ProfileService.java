@@ -9,6 +9,7 @@ import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.UserRepository;
 import com.hrms.modules.profile.dto.ChangePasswordRequest;
 import com.hrms.modules.profile.dto.PasswordChangeResponse;
+import com.hrms.modules.user.dto.UserResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -21,6 +22,26 @@ public class ProfileService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+
+    @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
+    public UserResponse getProfile() {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+
+        UserEntity user = userRepository.findActiveById(actor.userId())
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        return UserResponse.builder()
+                .id(user.getId())
+                .email(user.getEmail())
+                .fullName(user.getFullName())
+                .tenantId(user.getTenantId())
+                .role(user.getRole())
+                .designation(user.getDesignation())
+                .joiningDate(user.getJoiningDate())
+                .isFirstLogin(user.isFirstLogin())
+                .createdAt(user.getCreatedAt())
+                .build();
+    }
 
     @Transactional(transactionManager = "masterTransactionManager")
     public PasswordChangeResponse changePassword(ChangePasswordRequest request) {

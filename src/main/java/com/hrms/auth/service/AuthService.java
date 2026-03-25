@@ -61,6 +61,7 @@ public class AuthService {
                 .token(token)
                 .userId(user.getId())
                 .email(user.getEmail())
+                .fullName(user.getFullName())
                 .role(user.getRole())
                 .tenantId(user.getTenantId())
                 .databaseName(databaseName)

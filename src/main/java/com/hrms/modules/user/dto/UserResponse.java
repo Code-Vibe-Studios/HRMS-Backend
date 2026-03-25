@@ -11,6 +11,7 @@ import java.util.UUID;
 public record UserResponse(
         String id,
         String email,
+        String fullName,
         UUID tenantId,
         Role role,
         String designation,

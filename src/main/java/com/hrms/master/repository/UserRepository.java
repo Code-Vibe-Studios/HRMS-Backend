@@ -128,4 +128,56 @@ public interface UserRepository extends JpaRepository<UserEntity, String> {
                     """
     )
     Page<UserEntity> findAllByTenantId(@Param("tenantId") UUID tenantId, Pageable pageable);
+
+    @Query("""
+            select u from UserEntity u
+            where u.tenantId = :tenantId
+              and u.isDeleted = false
+              and u.id in :userIds
+            """)
+    List<UserEntity> findAllByTenantIdAndIdIn(@Param("tenantId") UUID tenantId, @Param("userIds") Collection<String> userIds);
+
+    @Query("""
+            select u from UserEntity u
+            where u.tenantId = :tenantId
+              and u.isDeleted = false
+              and (
+                    u.fullName like :query
+                    or u.email like :query
+                    or u.id like :query
+              )
+            order by u.fullName asc, u.email asc
+            """)
+    List<UserEntity> searchUsersForAdmin(
+            @Param("tenantId") UUID tenantId,
+            @Param("query") String query,
+            Pageable pageable
+    );
+
+    default List<UserEntity> searchUsersForAdmin(UUID tenantId, String query, int limit) {
+        return searchUsersForAdmin(tenantId, query, Pageable.ofSize(limit));
+    }
+
+    @Query("""
+            select u from UserEntity u
+            where u.tenantId = :tenantId
+              and u.isDeleted = false
+              and (u.role = com.hrms.common.enums.Role.EMPLOYEE or u.id = :actorUserId)
+              and (
+                    u.fullName like :query
+                    or u.email like :query
+                    or u.id like :query
+              )
+            order by case when u.id = :actorUserId then 0 else 1 end, u.fullName asc, u.email asc
+            """)
+    List<UserEntity> searchUsersForHr(
+            @Param("tenantId") UUID tenantId,
+            @Param("actorUserId") String actorUserId,
+            @Param("query") String query,
+            Pageable pageable
+    );
+
+    default List<UserEntity> searchUsersForHr(UUID tenantId, String actorUserId, String query, int limit) {
+        return searchUsersForHr(tenantId, actorUserId, query, Pageable.ofSize(limit));
+    }
 }

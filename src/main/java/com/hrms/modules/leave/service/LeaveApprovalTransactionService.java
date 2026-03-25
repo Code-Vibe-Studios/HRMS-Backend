@@ -18,13 +18,14 @@ import java.util.UUID;
 public class LeaveApprovalTransactionService {
 
     private final LeaveRequestRepository leaveRequestRepository;
-    private final LeaveBalanceService leaveBalanceService;
+    private final LeavePolicyService leavePolicyService;
 
     @Transactional(transactionManager = "tenantTransactionManager")
     public LeaveRequestEntity updateStatusWithLock(
             UUID leaveId,
             String approverUserId,
             Role approverRole,
+            UUID tenantId,
             Role applicantRole,
             LeaveStatus targetStatus
     ) {
@@ -42,11 +43,14 @@ public class LeaveApprovalTransactionService {
         validateApprovalHierarchy(applicantRole, approverRole);
 
         if (targetStatus == LeaveStatus.APPROVED) {
-            leaveBalanceService.deductBalanceInCurrentTransaction(
+            boolean lop = leavePolicyService.consumeApprovedLeaveInCurrentTransaction(
                     leaveRequest.getUserId(),
                     leaveRequest.getLeaveTypeId(),
-                    leaveRequest.getDaysRequested()
+                    leaveRequest.getDaysRequested(),
+                    tenantId,
+                    leaveId.toString()
             );
+            leaveRequest.setLop(lop);
         }
 
         leaveRequest.setStatus(targetStatus);

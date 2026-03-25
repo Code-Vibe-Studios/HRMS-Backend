@@ -16,6 +16,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Getter
@@ -50,6 +51,12 @@ public class LeaveBalanceEntity {
 
     @Column(nullable = false)
     private Integer remaining;
+
+    @Column(name = "last_accrual_on")
+    private LocalDate lastAccrualOn;
+
+    @Column(name = "last_carry_forward_year")
+    private Integer lastCarryForwardYear;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
