@@ -31,7 +31,7 @@ public class SuperAdminInitializer implements ApplicationRunner {
     @Transactional(transactionManager = "masterTransactionManager")
     @Override
     public void run(ApplicationArguments args) {
-        userRepository.findByEmailAndTenantIdIsNull(superAdminEmail)
+        userRepository.findAnyByEmailAndTenantIdIsNull(superAdminEmail)
                 .ifPresentOrElse(
                         existing -> log.info("SUPER_ADMIN already present: {}", existing.getEmail()),
                         () -> {

@@ -5,6 +5,8 @@ import com.hrms.master.entity.UserEntity;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
@@ -13,27 +15,117 @@ import java.util.UUID;
 
 public interface UserRepository extends JpaRepository<UserEntity, String> {
 
-    Optional<UserEntity> findByEmailAndTenantId(String email, UUID tenantId);
+    @Query("""
+            select u from UserEntity u
+            where u.email = :email
+              and u.tenantId = :tenantId
+              and u.isDeleted = false
+            """)
+    Optional<UserEntity> findByEmailAndTenantId(@Param("email") String email, @Param("tenantId") UUID tenantId);
 
-    Optional<UserEntity> findByEmailAndTenantIdIsNull(String email);
+    @Query("""
+            select u from UserEntity u
+            where u.email = :email
+              and u.tenantId is null
+              and u.isDeleted = false
+            """)
+    Optional<UserEntity> findByEmailAndTenantIdIsNull(@Param("email") String email);
 
-    List<UserEntity> findAllByTenantId(UUID tenantId);
+    @Query("""
+            select u from UserEntity u
+            where u.email = :email
+              and u.tenantId is null
+            """)
+    Optional<UserEntity> findAnyByEmailAndTenantIdIsNull(@Param("email") String email);
 
-    Optional<UserEntity> findByIdAndTenantId(String id, UUID tenantId);
+    @Query("""
+            select u from UserEntity u
+            where u.tenantId = :tenantId
+              and u.isDeleted = false
+            """)
+    List<UserEntity> findAllByTenantId(@Param("tenantId") UUID tenantId);
+
+    @Query("""
+            select u from UserEntity u
+            where u.id = :id
+              and u.tenantId = :tenantId
+              and u.isDeleted = false
+            """)
+    Optional<UserEntity> findByIdAndTenantId(@Param("id") String id, @Param("tenantId") UUID tenantId);
+
+    @Query("""
+            select u from UserEntity u
+            where u.id = :id
+              and u.isDeleted = false
+            """)
+    Optional<UserEntity> findActiveById(@Param("id") String id);
 
     boolean existsByEmailAndTenantId(String email, UUID tenantId);
 
-    List<UserEntity> findAllByTenantIdAndRole(UUID tenantId, Role role);
+    @Query("""
+            select u from UserEntity u
+            where u.tenantId = :tenantId
+              and u.role = :role
+              and u.isDeleted = false
+            """)
+    List<UserEntity> findAllByTenantIdAndRole(@Param("tenantId") UUID tenantId, @Param("role") Role role);
 
-    List<UserEntity> findAllByTenantIdAndRoleOrderByEmailAsc(UUID tenantId, Role role);
+    @Query("""
+            select u from UserEntity u
+            where u.tenantId = :tenantId
+              and u.role = :role
+              and u.isDeleted = false
+            order by u.email asc
+            """)
+    List<UserEntity> findAllByTenantIdAndRoleOrderByEmailAsc(
+            @Param("tenantId") UUID tenantId,
+            @Param("role") Role role
+    );
 
-    long countByTenantIdAndRole(UUID tenantId, Role role);
+    @Query("""
+            select count(u) from UserEntity u
+            where u.tenantId = :tenantId
+              and u.role = :role
+              and u.isDeleted = false
+            """)
+    long countByTenantIdAndRole(@Param("tenantId") UUID tenantId, @Param("role") Role role);
 
-    long countByTenantIdAndRoleNot(UUID tenantId, Role role);
+    @Query("""
+            select count(u) from UserEntity u
+            where u.tenantId = :tenantId
+              and u.role <> :role
+              and u.isDeleted = false
+            """)
+    long countByTenantIdAndRoleNot(@Param("tenantId") UUID tenantId, @Param("role") Role role);
 
-    long countByTenantIdAndRoleIn(UUID tenantId, Collection<Role> roles);
+    @Query("""
+            select count(u) from UserEntity u
+            where u.tenantId = :tenantId
+              and u.role in :roles
+              and u.isDeleted = false
+            """)
+    long countByTenantIdAndRoleIn(@Param("tenantId") UUID tenantId, @Param("roles") Collection<Role> roles);
 
+    @Query("""
+            select count(u) from UserEntity u
+            where u.tenantId is not null
+              and u.isDeleted = false
+            """)
     long countByTenantIdIsNotNull();
 
-    Page<UserEntity> findAllByTenantId(UUID tenantId, Pageable pageable);
+    boolean existsByIdAndIsDeletedFalse(String id);
+
+    @Query(
+            value = """
+                    select u from UserEntity u
+                    where u.tenantId = :tenantId
+                      and u.isDeleted = false
+                    """,
+            countQuery = """
+                    select count(u) from UserEntity u
+                    where u.tenantId = :tenantId
+                      and u.isDeleted = false
+                    """
+    )
+    Page<UserEntity> findAllByTenantId(@Param("tenantId") UUID tenantId, Pageable pageable);
 }

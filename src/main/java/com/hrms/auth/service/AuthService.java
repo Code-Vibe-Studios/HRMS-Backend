@@ -73,7 +73,7 @@ public class AuthService {
     public ResetPasswordResponse resetPassword(ResetPasswordRequest request) {
         AuthenticatedUser actor = SecurityUtils.currentUser();
 
-        UserEntity user = userRepository.findById(actor.userId())
+        UserEntity user = userRepository.findActiveById(actor.userId())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         PasswordPolicyValidator.validateStrongPassword(request.newPassword());
