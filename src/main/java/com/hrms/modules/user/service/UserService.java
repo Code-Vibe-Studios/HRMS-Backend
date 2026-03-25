@@ -80,7 +80,7 @@ public class UserService {
                 .isFirstLogin(true)
                 .build());
 
-        scheduleLeaveBalanceProvisioning(tenant.getDatabaseName(), newUser);
+        initializeLeaveBalances(newUser, tenant.getDatabaseName());
 
         return toResponse(newUser);
     }
@@ -210,8 +210,8 @@ public class UserService {
         return target;
     }
 
-    private void scheduleLeaveBalanceProvisioning(String tenantDatabaseName, UserEntity user) {
-        Runnable provisioningTask = () -> provisionLeaveBalancesForNewUser(
+    private void initializeLeaveBalances(UserEntity user, String tenantDatabaseName) {
+        Runnable initializationTask = () -> createLeaveBalancesForUser(
                 tenantDatabaseName,
                 user.getId(),
                 user.getJoiningDate()
@@ -221,16 +221,16 @@ public class UserService {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    provisioningTask.run();
+                    initializationTask.run();
                 }
             });
             return;
         }
 
-        provisioningTask.run();
+        initializationTask.run();
     }
 
-    private void provisionLeaveBalancesForNewUser(String tenantDatabaseName, String userId, LocalDate joiningDate) {
+    private void createLeaveBalancesForUser(String tenantDatabaseName, String userId, LocalDate joiningDate) {
         if (tenantDatabaseName == null || tenantDatabaseName.isBlank()) {
             log.warn("Skipping leave balance provisioning for user {} because tenant database is missing", userId);
             return;
