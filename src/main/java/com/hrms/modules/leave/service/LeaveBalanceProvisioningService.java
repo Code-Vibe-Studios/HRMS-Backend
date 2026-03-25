@@ -91,6 +91,8 @@ public class LeaveBalanceProvisioningService {
             Map<UUID, LeaveBalanceEntity> existingBalances = balancesByUserAndType.getOrDefault(user.getId(), Map.of());
 
             for (LeaveTypeEntity leaveType : leaveTypes) {
+                log.info("Processing leaveType={} for user={}", leaveType.getName(), user.getId());
+
                 LeaveBalanceEntity existingBalance = existingBalances.get(leaveType.getId());
                 if (existingBalance == null) {
                     balancesToPersist.add(buildBalanceRecord(user.getId(), joiningDate, leaveType));
@@ -191,6 +193,6 @@ public class LeaveBalanceProvisioningService {
         }
 
         int remainingMonths = Math.max(0, 12 - joiningDate.getMonthValue() + 1);
-        return (annualLimit / 12) * remainingMonths;
+        return (int) (((long) annualLimit * remainingMonths) / 12);
     }
 }
