@@ -21,4 +21,10 @@ public class LeaveBalanceAdminController {
     public ResponseEntity<LeaveBalanceActionResponse> recalculateLeaveBalances() {
         return ResponseEntity.ok(leaveBalanceAdminService.recalculateLeaveBalances());
     }
+
+    @PostMapping("/fix-leave-balances")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    public ResponseEntity<LeaveBalanceActionResponse> fixLeaveBalances() {
+        return ResponseEntity.ok(leaveBalanceAdminService.fixLeaveBalances());
+    }
 }
