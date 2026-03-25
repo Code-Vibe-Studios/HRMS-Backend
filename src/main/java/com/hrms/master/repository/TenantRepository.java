@@ -27,7 +27,7 @@ public interface TenantRepository extends JpaRepository<TenantEntity, UUID> {
                    SUM(CASE WHEN u.role = 'HR' THEN 1 ELSE 0 END) AS hrCount,
                    SUM(CASE WHEN u.role = 'EMPLOYEE' THEN 1 ELSE 0 END) AS employeeCount
             FROM tenants t
-            LEFT JOIN users u ON u.tenant_id = t.id
+            LEFT JOIN users u ON u.tenant_id = t.id AND u.is_deleted = FALSE
             GROUP BY t.id, t.name, t.tenant_code
             ORDER BY t.created_at DESC
             """, nativeQuery = true)

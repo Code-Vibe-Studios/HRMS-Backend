@@ -26,7 +26,7 @@ public class ProfileService {
     public PasswordChangeResponse changePassword(ChangePasswordRequest request) {
         AuthenticatedUser actor = SecurityUtils.currentUser();
 
-        UserEntity user = userRepository.findById(actor.userId())
+        UserEntity user = userRepository.findActiveById(actor.userId())
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         if (!passwordEncoder.matches(request.oldPassword(), user.getPassword())) {

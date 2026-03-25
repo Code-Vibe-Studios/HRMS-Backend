@@ -1,4 +1,8 @@
 spring:
+  jackson:
+    time-zone: UTC
+    serialization:
+      write-dates-as-timestamps: false
   datasource:
     url: jdbc:mysql://tmt-mounish.g.aivencloud.com:20608/defaultdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
     username: avnadmin
@@ -12,6 +16,8 @@ spring:
       hibernate:
         dialect: org.hibernate.dialect.MySQLDialect
         format_sql: true
+        jdbc:
+          time_zone: UTC
   flyway:
     enabled: true
     locations: classpath:db/migration/master

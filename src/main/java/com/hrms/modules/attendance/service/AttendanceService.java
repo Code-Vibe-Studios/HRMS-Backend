@@ -17,10 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
@@ -31,7 +31,7 @@ import java.util.UUID;
 public class AttendanceService {
 
     private static final BigDecimal FULL_DAY_THRESHOLD_HOURS = BigDecimal.valueOf(8);
-    private static final ZoneId SYSTEM_ZONE = ZoneId.systemDefault();
+    private static final Clock UTC_CLOCK = Clock.systemUTC();
 
     private final AttendanceRepository attendanceRepository;
 
@@ -45,7 +45,7 @@ public class AttendanceService {
         }
 
         LocalDate today = today();
-        LocalDateTime now = now();
+        Instant now = now();
 
         attendanceRepository.findByUserIdAndDate(actor.userId(), today)
                 .ifPresent(existing -> {
@@ -78,7 +78,7 @@ public class AttendanceService {
         }
 
         LocalDate today = today();
-        LocalDateTime now = now();
+        Instant now = now();
 
         AttendanceEntity attendance = attendanceRepository.findByUserIdAndDateForUpdate(actor.userId(), today)
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "No clock-in found"));
@@ -222,7 +222,7 @@ public class AttendanceService {
         return attendanceRepository.findAllByUserIdAndDateBetweenOrderByDateDesc(userId, effectiveFrom, effectiveTo);
     }
 
-    private BigDecimal calculateWorkedHours(LocalDateTime start, LocalDateTime end) {
+    private BigDecimal calculateWorkedHours(Instant start, Instant end) {
         Duration duration = Duration.between(start, end);
         double hours = duration.toMinutes() / 60.0d;
         return BigDecimal.valueOf(hours).setScale(2, RoundingMode.HALF_UP);
@@ -253,11 +253,11 @@ public class AttendanceService {
     }
 
     private LocalDate today() {
-        return LocalDate.now(SYSTEM_ZONE);
+        return LocalDate.now(UTC_CLOCK);
     }
 
-    private LocalDateTime now() {
-        return LocalDateTime.now(SYSTEM_ZONE);
+    private Instant now() {
+        return Instant.now(UTC_CLOCK);
     }
 
     private void ensureTenantUser(AuthenticatedUser actor) {

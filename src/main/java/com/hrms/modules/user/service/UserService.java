@@ -156,6 +156,15 @@ public class UserService {
         return toResponse(saved);
     }
 
+    @Transactional(transactionManager = "masterTransactionManager")
+    public UserActionResponse deleteUser(String userId) {
+        UserEntity target = validateDelete(userId);
+        target.setDeleted(true);
+        userRepository.save(target);
+
+        return new UserActionResponse("User deleted successfully");
+    }
+
     private UUID requireTenantContext(AuthenticatedUser actor) {
         if (actor.tenantId() == null) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Operation is only allowed for tenant users");
@@ -173,6 +182,32 @@ public class UserService {
         }
 
         throw new ApiException(HttpStatus.FORBIDDEN, "Insufficient permission for this role assignment");
+    }
+
+    private UserEntity validateDelete(String userId) {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        UUID tenantId = requireTenantContext(actor);
+
+        if (actor.role() != Role.ADMIN) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only ADMIN can delete users");
+        }
+
+        UserEntity target = userRepository.findByIdAndTenantId(userId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        if (target.getRole() == Role.SUPER_ADMIN) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "SUPER_ADMIN cannot be deleted");
+        }
+
+        if (actor.userId().equals(target.getId())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Currently logged-in user cannot be deleted");
+        }
+
+        if (target.getRole() == Role.ADMIN && userRepository.countByTenantIdAndRole(tenantId, Role.ADMIN) <= 1) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Last ADMIN in tenant cannot be deleted");
+        }
+
+        return target;
     }
 
     private void scheduleLeaveBalanceProvisioning(String tenantDatabaseName, UserEntity user) {

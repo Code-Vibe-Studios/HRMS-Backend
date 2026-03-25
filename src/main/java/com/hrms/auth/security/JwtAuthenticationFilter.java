@@ -1,6 +1,7 @@
 package com.hrms.auth.security;
 
 import com.hrms.common.enums.Role;
+import com.hrms.master.repository.UserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,6 +24,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String TOKEN_PREFIX = "Bearer ";
 
     private final JwtService jwtService;
+    private final UserRepository userRepository;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
@@ -39,6 +41,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         try {
             AuthenticatedUser authenticatedUser = jwtService.parseToken(token);
             validateTenantClaims(authenticatedUser);
+            validateActiveUser(authenticatedUser);
 
             if (SecurityContextHolder.getContext().getAuthentication() == null) {
                 UsernamePasswordAuthenticationToken authenticationToken =
@@ -54,6 +57,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         } catch (Exception exception) {
             SecurityContextHolder.clearContext();
             response.sendError(HttpStatus.UNAUTHORIZED.value(), "Invalid or expired JWT token");
+        }
+    }
+
+    private void validateActiveUser(AuthenticatedUser authenticatedUser) {
+        if (!userRepository.existsByIdAndIsDeletedFalse(authenticatedUser.userId())) {
+            throw new IllegalArgumentException("Deleted or unknown user");
         }
     }
 
