@@ -7,16 +7,22 @@ import com.hrms.modules.leave.entity.LeaveTypeEntity;
 import com.hrms.modules.leave.repository.LeaveBalanceRepository;
 import com.hrms.modules.leave.repository.LeaveTypeRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class LeaveBalanceProvisioningService {
@@ -52,6 +58,59 @@ public class LeaveBalanceProvisioningService {
             LocalDate joiningDate = user.getJoiningDate() != null ? user.getJoiningDate() : LocalDate.now();
             createBalanceIfMissing(user.getId(), joiningDate, leaveType);
         }
+    }
+
+    @Transactional(transactionManager = "tenantTransactionManager")
+    public LeaveBalanceRepairResult fixLeaveBalancesForUsers(List<UserEntity> users) {
+        if (users == null || users.isEmpty()) {
+            return LeaveBalanceRepairResult.empty();
+        }
+
+        List<LeaveTypeEntity> leaveTypes = leaveTypeRepository.findAllByOrderByNameAsc();
+        if (leaveTypes.isEmpty()) {
+            return LeaveBalanceRepairResult.empty();
+        }
+
+        List<String> userIds = users.stream()
+                .map(UserEntity::getId)
+                .toList();
+
+        Map<String, Map<UUID, LeaveBalanceEntity>> balancesByUserAndType = leaveBalanceRepository.findAllByUserIdIn(userIds)
+                .stream()
+                .collect(Collectors.groupingBy(
+                        LeaveBalanceEntity::getUserId,
+                        Collectors.toMap(LeaveBalanceEntity::getLeaveTypeId, Function.identity(), (left, right) -> left)
+                ));
+
+        List<LeaveBalanceEntity> balancesToPersist = new ArrayList<>();
+        int createdCount = 0;
+        int updatedCount = 0;
+
+        for (UserEntity user : users) {
+            LocalDate joiningDate = user.getJoiningDate() != null ? user.getJoiningDate() : LocalDate.now();
+            Map<UUID, LeaveBalanceEntity> existingBalances = balancesByUserAndType.getOrDefault(user.getId(), Map.of());
+
+            for (LeaveTypeEntity leaveType : leaveTypes) {
+                LeaveBalanceEntity existingBalance = existingBalances.get(leaveType.getId());
+                if (existingBalance == null) {
+                    balancesToPersist.add(buildBalanceRecord(user.getId(), joiningDate, leaveType));
+                    createdCount++;
+                    continue;
+                }
+
+                if (existingBalance.getTotal() != null && existingBalance.getTotal() == 0) {
+                    updateZeroTotalBalance(existingBalance, joiningDate, leaveType);
+                    balancesToPersist.add(existingBalance);
+                    updatedCount++;
+                }
+            }
+        }
+
+        if (!balancesToPersist.isEmpty()) {
+            saveBalances(balancesToPersist);
+        }
+
+        return new LeaveBalanceRepairResult(createdCount, updatedCount);
     }
 
     @Transactional(transactionManager = "tenantTransactionManager")
@@ -94,6 +153,24 @@ public class LeaveBalanceProvisioningService {
         } catch (DataIntegrityViolationException ignored) {
             // Concurrent provisioning requests may race. Unique key keeps data consistent.
         }
+    }
+
+    private void updateZeroTotalBalance(LeaveBalanceEntity balance, LocalDate joiningDate, LeaveTypeEntity leaveType) {
+        int total = calculateProratedLeaves(leaveType.getAnnualLimit(), joiningDate);
+        int used = balance.getUsed() != null ? balance.getUsed() : 0;
+        int remaining = total - used;
+
+        if (remaining < 0) {
+            log.warn(
+                    "Leave balance repair detected used leaves greater than prorated total for user {} and leave type {}",
+                    balance.getUserId(),
+                    balance.getLeaveTypeId()
+            );
+        }
+
+        balance.setTotal(total);
+        balance.setUsed(used);
+        balance.setRemaining(Math.max(remaining, 0));
     }
 
     private LeaveBalanceEntity buildBalanceRecord(String userId, LocalDate joiningDate, LeaveTypeEntity leaveType) {
