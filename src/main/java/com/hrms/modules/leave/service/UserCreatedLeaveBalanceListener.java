@@ -29,7 +29,7 @@ public class UserCreatedLeaveBalanceListener {
         String previousTenant = TenantContext.getCurrentTenant();
         try {
             TenantContext.setCurrentTenant(tenant.getDatabaseName());
-            leaveBalanceProvisioningService.provisionBalancesForUser(event.userId(), event.joiningDate());
+            leaveBalanceProvisioningService.provisionBalancesForUser(event.tenantId(), event.userId(), event.joiningDate());
         } catch (Exception exception) {
             log.error("Failed to provision leave balances for new user {}", event.userId(), exception);
         } finally {

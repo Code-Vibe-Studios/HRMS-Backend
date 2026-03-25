@@ -8,8 +8,10 @@ import com.hrms.common.exception.ResourceNotFoundException;
 import com.hrms.modules.leave.dto.LeaveBalanceOverrideRequest;
 import com.hrms.modules.leave.dto.LeaveBalanceResponse;
 import com.hrms.modules.leave.entity.LeaveBalanceEntity;
+import com.hrms.modules.leave.entity.LeavePolicyEntity;
 import com.hrms.modules.leave.entity.LeaveTypeEntity;
 import com.hrms.modules.leave.repository.LeaveBalanceRepository;
+import com.hrms.modules.leave.repository.LeavePolicyRepository;
 import com.hrms.modules.leave.repository.LeaveTypeRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -17,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,8 +31,11 @@ public class LeaveBalanceService {
 
     private final LeaveBalanceRepository leaveBalanceRepository;
     private final LeaveTypeRepository leaveTypeRepository;
+    private final LeavePolicyRepository leavePolicyRepository;
+    private final TenantUserLookupService tenantUserLookupService;
+    private final LeavePolicyService leavePolicyService;
+    private final LeaveLedgerWriteService leaveLedgerWriteService;
 
-    @Transactional(readOnly = true, transactionManager = "tenantTransactionManager")
     public List<LeaveBalanceResponse> getMyBalance() {
         AuthenticatedUser actor = SecurityUtils.currentUser();
         ensureTenantUser(actor);
@@ -37,22 +43,25 @@ public class LeaveBalanceService {
             throw new ApiException(HttpStatus.FORBIDDEN, "ADMIN cannot access personal leave balance");
         }
 
-        List<LeaveTypeEntity> activeLeaveTypes = leaveTypeRepository.findAllByOrderByNameAsc();
+        List<LeaveTypeEntity> activeLeaveTypes = leaveTypeRepository.findAllByIsActiveTrueOrderByNameAsc();
         Map<UUID, LeaveBalanceEntity> balancesByType = leaveBalanceRepository.findAllByUserIdOrderByCreatedAtDesc(actor.userId())
                 .stream()
                 .collect(Collectors.toMap(LeaveBalanceEntity::getLeaveTypeId, balance -> balance, (left, right) -> left));
+        Map<UUID, LeavePolicyEntity> policiesByType = leavePolicyRepository.findAllByTenantIdOrderByCreatedAtDesc(actor.tenantId())
+                .stream()
+                .collect(Collectors.toMap(LeavePolicyEntity::getLeaveTypeId, policy -> policy, (left, right) -> left));
+        var currentUser = tenantUserLookupService.getTenantUser(actor.userId(), actor.tenantId());
 
         return activeLeaveTypes.stream()
                 .map(leaveType -> {
+                    LeavePolicyEntity policy = policiesByType.get(leaveType.getId());
+                    if (policy != null && leavePolicyService.isInProbation(currentUser, policy, LocalDate.now())) {
+                        return zeroResponse(leaveType);
+                    }
+
                     LeaveBalanceEntity balance = balancesByType.get(leaveType.getId());
                     if (balance == null) {
-                        return LeaveBalanceResponse.builder()
-                                .leaveTypeId(leaveType.getId())
-                                .leaveTypeName(leaveType.getName())
-                                .total(0)
-                                .used(0)
-                                .remaining(0)
-                                .build();
+                        return zeroResponse(leaveType);
                     }
                     return toResponse(balance, leaveType.getName());
                 })
@@ -64,6 +73,7 @@ public class LeaveBalanceService {
         AuthenticatedUser actor = SecurityUtils.currentUser();
         ensureTenantUser(actor);
         ensureRole(actor, Role.HR);
+        tenantUserLookupService.getTenantUser(userId, actor.tenantId());
 
         if (request.used() > request.total()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "used cannot be greater than total");
@@ -77,14 +87,23 @@ public class LeaveBalanceService {
                         .id(UUID.randomUUID())
                         .userId(userId)
                         .leaveTypeId(request.leaveTypeId())
+                        .total(0)
+                        .used(0)
+                        .remaining(0)
                         .build());
 
         int remaining = request.total() - request.used();
+        int currentRemaining = balance.getRemaining() != null ? balance.getRemaining() : 0;
         balance.setTotal(request.total());
         balance.setUsed(request.used());
         balance.setRemaining(remaining);
 
-        LeaveBalanceEntity saved = leaveBalanceRepository.save(balance);
+        LeaveBalanceEntity saved = leaveLedgerWriteService.applyPolicyAdjustment(
+                balance,
+                actor.tenantId(),
+                remaining - currentRemaining,
+                "BALANCE_OVERRIDE"
+        );
         return toResponse(saved, leaveType.getName());
     }
 
@@ -133,6 +152,16 @@ public class LeaveBalanceService {
                 .total(balance.getTotal())
                 .used(balance.getUsed())
                 .remaining(balance.getRemaining())
+                .build();
+    }
+
+    private LeaveBalanceResponse zeroResponse(LeaveTypeEntity leaveType) {
+        return LeaveBalanceResponse.builder()
+                .leaveTypeId(leaveType.getId())
+                .leaveTypeName(leaveType.getName())
+                .total(0)
+                .used(0)
+                .remaining(0)
                 .build();
     }
 

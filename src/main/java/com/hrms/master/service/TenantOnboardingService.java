@@ -79,6 +79,7 @@ public class TenantOnboardingService {
             UserEntity adminUser = userRepository.save(UserEntity.builder()
                     .id(adminUserId)
                     .email(request.adminEmail())
+                    .fullName(request.adminEmail())
                     .password(passwordEncoder.encode(request.adminPassword()))
                     .tenantId(tenantId)
                     .role(Role.ADMIN)

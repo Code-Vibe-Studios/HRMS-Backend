@@ -15,6 +15,7 @@ public record LeaveResponse(
         LocalDate fromDate,
         LocalDate toDate,
         Integer daysRequested,
+        Boolean lop,
         LeaveStatus status
 ) {
 }

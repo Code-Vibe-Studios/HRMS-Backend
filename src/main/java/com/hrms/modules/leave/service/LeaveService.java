@@ -31,6 +31,7 @@ public class LeaveService {
     private final LeaveRequestRepository leaveRequestRepository;
     private final TenantUserLookupService tenantUserLookupService;
     private final LeaveBalanceService leaveBalanceService;
+    private final LeavePolicyService leavePolicyService;
     private final LeaveApprovalTransactionService leaveApprovalTransactionService;
 
     // Intentionally not wrapping this method in tenantTransactionManager:
@@ -50,7 +51,8 @@ public class LeaveService {
 
         int daysRequested = calculateDaysRequested(request);
         UUID leaveTypeId = leaveBalanceService.resolveLeaveTypeId(request.leaveTypeId());
-        leaveBalanceService.ensureSufficientBalance(actor.userId(), leaveTypeId, daysRequested);
+        UserEntity applicant = tenantUserLookupService.getTenantUser(actor.userId(), tenantId);
+        boolean lop = leavePolicyService.validateLeaveRequest(applicant, leaveTypeId, daysRequested);
 
         if (actor.userId().equals(request.assignedToUserId())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Leave request cannot be assigned to self");
@@ -67,6 +69,7 @@ public class LeaveService {
                 .fromDate(request.fromDate())
                 .toDate(request.toDate())
                 .daysRequested(daysRequested)
+                .lop(lop)
                 .status(LeaveStatus.PENDING)
                 .build());
 
@@ -118,6 +121,7 @@ public class LeaveService {
                 leaveId,
                 actor.userId(),
                 actor.role(),
+                tenantId,
                 applicant.getRole(),
                 request.status()
         );
@@ -174,6 +178,7 @@ public class LeaveService {
                 .fromDate(leaveRequest.getFromDate())
                 .toDate(leaveRequest.getToDate())
                 .daysRequested(leaveRequest.getDaysRequested())
+                .lop(leaveRequest.isLop())
                 .status(leaveRequest.getStatus())
                 .build();
     }

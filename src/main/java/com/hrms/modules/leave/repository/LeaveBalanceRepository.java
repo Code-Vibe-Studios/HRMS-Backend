@@ -17,6 +17,10 @@ public interface LeaveBalanceRepository extends JpaRepository<LeaveBalanceEntity
 
     List<LeaveBalanceEntity> findAllByUserIdIn(List<String> userIds);
 
+    List<LeaveBalanceEntity> findAllByUserIdInAndLeaveTypeIdIn(List<String> userIds, List<UUID> leaveTypeIds);
+
+    List<LeaveBalanceEntity> findAllByLeaveTypeId(UUID leaveTypeId);
+
     @Query("select lb.leaveTypeId from LeaveBalanceEntity lb where lb.userId = :userId")
     List<UUID> findLeaveTypeIdsByUserId(@Param("userId") String userId);
 

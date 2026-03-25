@@ -38,6 +38,7 @@ public class SuperAdminInitializer implements ApplicationRunner {
                             UserEntity superAdmin = UserEntity.builder()
                                     .id("SUPER_ADMIN")
                                     .email(superAdminEmail)
+                                    .fullName("Super Admin")
                                     .password(passwordEncoder.encode(superAdminRawPassword))
                                     .tenantId(null)
                                     .role(Role.SUPER_ADMIN)

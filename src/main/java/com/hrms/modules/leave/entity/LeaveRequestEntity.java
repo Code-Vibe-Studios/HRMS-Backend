@@ -51,6 +51,9 @@ public class LeaveRequestEntity {
     @Column(name = "days_requested", nullable = false)
     private Integer daysRequested;
 
+    @Column(name = "is_lop", nullable = false)
+    private boolean lop;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private LeaveStatus status;
