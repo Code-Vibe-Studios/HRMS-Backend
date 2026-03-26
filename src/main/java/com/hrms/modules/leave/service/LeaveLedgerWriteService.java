@@ -10,8 +10,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.UUID;
+
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.decimal;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.isZero;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.maxZero;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.scale;
 
 @Service
 @RequiredArgsConstructor
@@ -22,7 +28,7 @@ public class LeaveLedgerWriteService {
 
     @Transactional(transactionManager = "tenantTransactionManager", propagation = Propagation.MANDATORY)
     public void recordOpeningBalance(LeaveBalanceEntity balance, UUID tenantId, String referenceId) {
-        if (balance.getRemaining() == null || balance.getRemaining() == 0) {
+        if (isZero(balance.getRemaining())) {
             return;
         }
         saveLedgerEntry(balance, tenantId, balance.getRemaining(), LeaveLedgerReason.POLICY_ADJUSTMENT, referenceId);
@@ -30,16 +36,18 @@ public class LeaveLedgerWriteService {
 
     @Transactional(transactionManager = "tenantTransactionManager", propagation = Propagation.MANDATORY)
     public LeaveBalanceEntity applyApprovedLeave(LeaveBalanceEntity balance, UUID tenantId, int daysRequested, String referenceId) {
-        balance.setUsed(valueOrZero(balance.getUsed()) + daysRequested);
-        balance.setRemaining(valueOrZero(balance.getRemaining()) - daysRequested);
-        return saveBalanceAndLedger(balance, tenantId, -daysRequested, LeaveLedgerReason.APPLIED, referenceId);
+        BigDecimal leaveDays = decimal(daysRequested);
+        balance.setUsed(scale(balance.getUsed()).add(leaveDays));
+        balance.setRemaining(scale(balance.getRemaining()).subtract(leaveDays));
+        return saveBalanceAndLedger(balance, tenantId, leaveDays.negate(), LeaveLedgerReason.APPLIED, referenceId);
     }
 
     @Transactional(transactionManager = "tenantTransactionManager", propagation = Propagation.MANDATORY)
     public LeaveBalanceEntity applyCancelledLeave(LeaveBalanceEntity balance, UUID tenantId, int daysRequested, String referenceId) {
-        balance.setUsed(Math.max(0, valueOrZero(balance.getUsed()) - daysRequested));
-        balance.setRemaining(valueOrZero(balance.getRemaining()) + daysRequested);
-        return saveBalanceAndLedger(balance, tenantId, daysRequested, LeaveLedgerReason.CANCELLED, referenceId);
+        BigDecimal leaveDays = decimal(daysRequested);
+        balance.setUsed(maxZero(scale(balance.getUsed()).subtract(leaveDays)));
+        balance.setRemaining(scale(balance.getRemaining()).add(leaveDays));
+        return saveBalanceAndLedger(balance, tenantId, leaveDays, LeaveLedgerReason.CANCELLED, referenceId);
     }
 
     @Transactional(transactionManager = "tenantTransactionManager", propagation = Propagation.MANDATORY)
@@ -51,24 +59,35 @@ public class LeaveLedgerWriteService {
             LocalDate lastAccrualOn,
             Integer lastCarryForwardYear
     ) {
-        balance.setTotal(valueOrZero(balance.getTotal()) + accrual);
-        balance.setRemaining(valueOrZero(balance.getRemaining()) + accrual);
+        BigDecimal accrualValue = decimal(accrual);
+        balance.setTotal(scale(balance.getTotal()).add(accrualValue));
+        balance.setRemaining(scale(balance.getRemaining()).add(accrualValue));
         balance.setLastAccrualOn(lastAccrualOn);
         if (lastCarryForwardYear != null) {
             balance.setLastCarryForwardYear(lastCarryForwardYear);
         }
-        return saveBalanceAndLedger(balance, tenantId, accrual, LeaveLedgerReason.ACCRUAL, referenceId);
+        return saveBalanceAndLedger(balance, tenantId, accrualValue, LeaveLedgerReason.ACCRUAL, referenceId);
     }
 
     @Transactional(transactionManager = "tenantTransactionManager", propagation = Propagation.MANDATORY)
     public LeaveBalanceEntity applyPolicyAdjustment(LeaveBalanceEntity balance, UUID tenantId, int delta, String referenceId) {
+        return applyPolicyAdjustment(balance, tenantId, decimal(delta), referenceId);
+    }
+
+    @Transactional(transactionManager = "tenantTransactionManager", propagation = Propagation.MANDATORY)
+    public LeaveBalanceEntity applyPolicyAdjustment(
+            LeaveBalanceEntity balance,
+            UUID tenantId,
+            BigDecimal delta,
+            String referenceId
+    ) {
         return saveBalanceAndLedger(balance, tenantId, delta, LeaveLedgerReason.POLICY_ADJUSTMENT, referenceId);
     }
 
     private LeaveBalanceEntity saveBalanceAndLedger(
             LeaveBalanceEntity balance,
             UUID tenantId,
-            int changeValue,
+            BigDecimal changeValue,
             LeaveLedgerReason reason,
             String referenceId
     ) {
@@ -77,7 +96,7 @@ public class LeaveLedgerWriteService {
         }
 
         LeaveBalanceEntity savedBalance = leaveBalanceRepository.save(balance);
-        if (changeValue != 0) {
+        if (!isZero(changeValue)) {
             saveLedgerEntry(savedBalance, tenantId, changeValue, reason, referenceId);
         }
         return savedBalance;
@@ -86,7 +105,7 @@ public class LeaveLedgerWriteService {
     private void saveLedgerEntry(
             LeaveBalanceEntity balance,
             UUID tenantId,
-            int changeValue,
+            BigDecimal changeValue,
             LeaveLedgerReason reason,
             String referenceId
     ) {
@@ -99,9 +118,5 @@ public class LeaveLedgerWriteService {
                 .reason(reason)
                 .referenceId(referenceId)
                 .build());
-    }
-
-    private int valueOrZero(Integer value) {
-        return value == null ? 0 : value;
     }
 }

@@ -15,6 +15,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -24,6 +25,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.ZERO;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.decimal;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.maxZero;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.scale;
 
 @Slf4j
 @Service
@@ -115,13 +121,13 @@ public class LeaveBalanceProvisioningService {
                     continue;
                 }
 
-                if (existingBalance.getTotal() != null && existingBalance.getTotal() == 0) {
-                    int previousRemaining = existingBalance.getRemaining() != null ? existingBalance.getRemaining() : 0;
+                if (existingBalance.getTotal() != null && scale(existingBalance.getTotal()).compareTo(ZERO) == 0) {
+                    BigDecimal previousRemaining = scale(existingBalance.getRemaining());
                     updateZeroTotalBalance(existingBalance, joiningDate, leaveType, policy, asOfDate);
                     leaveLedgerWriteService.applyPolicyAdjustment(
                             existingBalance,
                             tenantId,
-                            existingBalance.getRemaining() - previousRemaining,
+                            scale(existingBalance.getRemaining()).subtract(previousRemaining),
                             "LEAVE_BALANCE_REPAIR"
                     );
                     updatedCount++;
@@ -167,17 +173,18 @@ public class LeaveBalanceProvisioningService {
                     continue;
                 }
 
-                int used = existingBalance.getUsed() != null ? existingBalance.getUsed() : 0;
-                int previousRemaining = existingBalance.getRemaining() != null ? existingBalance.getRemaining() : 0;
-                existingBalance.setTotal(recalculatedTotal);
-                existingBalance.setRemaining(Math.max(0, recalculatedTotal - used));
+                BigDecimal total = decimal(recalculatedTotal);
+                BigDecimal used = scale(existingBalance.getUsed());
+                BigDecimal previousRemaining = scale(existingBalance.getRemaining());
+                existingBalance.setTotal(total);
+                existingBalance.setRemaining(maxZero(total.subtract(used)));
                 existingBalance.setLastAccrualOn(resolveLastAccrualOn(policy, joiningDate, asOfDate));
                 existingBalance.setLastCarryForwardYear(asOfDate.getYear());
 
                 leaveLedgerWriteService.applyPolicyAdjustment(
                         existingBalance,
                         tenantId,
-                        existingBalance.getRemaining() - previousRemaining,
+                        scale(existingBalance.getRemaining()).subtract(previousRemaining),
                         "LEAVE_BALANCE_RECALC"
                 );
             }
@@ -246,11 +253,11 @@ public class LeaveBalanceProvisioningService {
             LeavePolicyEntity policy,
             LocalDate asOfDate
     ) {
-        int total = calculateInitialTotal(leaveType, policy, joiningDate, asOfDate);
-        int used = balance.getUsed() != null ? balance.getUsed() : 0;
-        int remaining = total - used;
+        BigDecimal total = decimal(calculateInitialTotal(leaveType, policy, joiningDate, asOfDate));
+        BigDecimal used = scale(balance.getUsed());
+        BigDecimal remaining = total.subtract(used);
 
-        if (remaining < 0) {
+        if (remaining.compareTo(ZERO) < 0) {
             log.warn(
                     "Leave balance repair detected used leaves greater than allocated total for user {} and leave type {}",
                     balance.getUserId(),
@@ -272,13 +279,13 @@ public class LeaveBalanceProvisioningService {
             LeavePolicyEntity policy,
             LocalDate asOfDate
     ) {
-        int total = calculateInitialTotal(leaveType, policy, joiningDate, asOfDate);
+        BigDecimal total = decimal(calculateInitialTotal(leaveType, policy, joiningDate, asOfDate));
         return LeaveBalanceEntity.builder()
                 .id(UUID.randomUUID())
                 .userId(userId)
                 .leaveTypeId(leaveType.getId())
                 .total(total)
-                .used(0)
+                .used(ZERO)
                 .remaining(total)
                 .lastAccrualOn(resolveLastAccrualOn(policy, joiningDate, asOfDate))
                 .lastCarryForwardYear(asOfDate.getYear())

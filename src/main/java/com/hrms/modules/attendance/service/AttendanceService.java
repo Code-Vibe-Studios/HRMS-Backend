@@ -5,13 +5,18 @@ import com.hrms.auth.security.SecurityUtils;
 import com.hrms.common.enums.AttendanceStatus;
 import com.hrms.common.enums.Role;
 import com.hrms.common.exception.ApiException;
+import com.hrms.common.service.TenantUserFilterService;
+import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.UserRepository;
 import com.hrms.modules.attendance.dto.AttendanceReportResponse;
 import com.hrms.modules.attendance.dto.AttendanceResponse;
 import com.hrms.modules.attendance.entity.AttendanceEntity;
+import com.hrms.modules.attendance.entity.AttendanceSummaryEntity;
 import com.hrms.modules.attendance.repository.AttendanceRepository;
-import com.hrms.modules.attendance.repository.projection.AttendanceStatusCountProjection;
+import com.hrms.modules.attendance.repository.AttendanceSummaryRepository;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -23,22 +28,24 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class AttendanceService {
 
+    private static final Logger log = LoggerFactory.getLogger(AttendanceService.class);
     private static final BigDecimal FULL_DAY_THRESHOLD_HOURS = BigDecimal.valueOf(8);
+    private static final BigDecimal HALF_DAY_PRESENT_FACTOR = BigDecimal.valueOf(0.5);
     private static final Clock UTC_CLOCK = Clock.systemUTC();
-    private static final Set<Role> TEAM_ATTENDANCE_ROLES = Set.of(Role.EMPLOYEE, Role.HR);
 
     private final AttendanceRepository attendanceRepository;
+    private final AttendanceSummaryRepository attendanceSummaryRepository;
     private final UserRepository userRepository;
+    private final TenantUserFilterService tenantUserFilterService;
 
     @Transactional(transactionManager = "tenantTransactionManager")
     public AttendanceResponse clockIn() {
@@ -127,31 +134,43 @@ public class AttendanceService {
                         .build());
     }
 
-    public AttendanceReportResponse getAttendanceReport(LocalDate fromDate, LocalDate toDate) {
-        AuthenticatedUser actor = SecurityUtils.currentUser();
-        ensureTenantUser(actor);
-
-        DateRange dateRange = resolveReportDateRange(fromDate, toDate);
-        if (actor.role() == Role.EMPLOYEE) {
-            return buildEmployeeReport(actor.userId(), dateRange.fromDate(), dateRange.toDate());
-        }
-
-        if (actor.role() != Role.HR && actor.role() != Role.ADMIN) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "Only EMPLOYEE, HR and ADMIN can access attendance analytics");
-        }
-
-        return buildTeamReport(actor, dateRange.fromDate(), dateRange.toDate());
+    @Transactional(readOnly = true, transactionManager = "tenantTransactionManager")
+    public AttendanceReportResponse getAttendanceReport(String month) {
+        return getAttendanceReport(month, null);
     }
 
+    @Transactional(readOnly = true, transactionManager = "tenantTransactionManager")
+    public AttendanceReportResponse getAttendanceReport(String month, String userId) {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        ensureTenantUser(actor);
+        ensureReportRole(actor.role());
+
+        YearMonth reportMonth = resolveReportMonth(month);
+        String resolvedUserId = tenantUserFilterService.applyUserFilter(actor.role(), userId, actor.userId());
+        String normalizedMonth = reportMonth.toString();
+        log.info("API={}, role={}, userId={}, month={}", "attendance-report", actor.role(), resolvedUserId, normalizedMonth);
+
+        LocalDate reportMonthDate = reportMonth.atDay(1);
+        if (resolvedUserId != null) {
+            return buildUserReport(actor, resolvedUserId, reportMonthDate, normalizedMonth);
+        }
+
+        return buildTeamReport(actor, reportMonthDate, normalizedMonth);
+    }
+
+    private void ensureReportRole(Role role) {
+        if (role == Role.EMPLOYEE || role == Role.HR || role == Role.ADMIN) {
+            return;
+        }
+        throw new ApiException(HttpStatus.FORBIDDEN, "Only EMPLOYEE, HR and ADMIN can access attendance analytics");
+    }
+
+    @Transactional(readOnly = true, transactionManager = "tenantTransactionManager")
     public AttendanceReportResponse getMyMonthlyAttendanceReport() {
         AuthenticatedUser actor = SecurityUtils.currentUser();
         ensureTenantUser(actor);
-
-        LocalDate now = today();
-        LocalDate start = now.withDayOfMonth(1);
-        LocalDate end = now;
-
-        return buildEmployeeReport(actor.userId(), start, end);
+        YearMonth currentMonth = YearMonth.from(today());
+        return buildUserReport(actor, actor.userId(), currentMonth.atDay(1), currentMonth.toString());
     }
 
     @Transactional(readOnly = true, transactionManager = "tenantTransactionManager")
@@ -227,28 +246,6 @@ public class AttendanceService {
         return BigDecimal.valueOf(hours).setScale(2, RoundingMode.HALF_UP);
     }
 
-    private long[] extractPresentAndHalfDayCounts(List<AttendanceStatusCountProjection> rows) {
-        long present = 0;
-        long halfDay = 0;
-
-        for (AttendanceStatusCountProjection row : rows) {
-            if (row == null || row.getStatus() == null) {
-                continue;
-            }
-
-            AttendanceStatus status = row.getStatus();
-            long count = row.getCount();
-
-            if (status == AttendanceStatus.PRESENT) {
-                present += count;
-            } else if (status == AttendanceStatus.HALF_DAY) {
-                halfDay += count;
-            }
-        }
-
-        return new long[]{present, halfDay};
-    }
-
     private LocalDate today() {
         return LocalDate.now(UTC_CLOCK);
     }
@@ -263,69 +260,129 @@ public class AttendanceService {
         }
     }
 
-    private AttendanceReportResponse buildEmployeeReport(String userId, LocalDate fromDate, LocalDate toDate) {
-        List<AttendanceStatusCountProjection> aggregatedRows =
-                attendanceRepository.countByStatusBetweenDatesForUser(userId, fromDate, toDate);
-        long[] counts = extractPresentAndHalfDayCounts(aggregatedRows);
-        long present = counts[0];
-        long halfDay = counts[1];
-        long total = calculateDayCount(fromDate, toDate);
-        long absent = Math.max(0, total - present - halfDay);
+    private AttendanceReportResponse buildUserReport(
+            AuthenticatedUser actor,
+            String userId,
+            LocalDate month,
+            String normalizedMonth
+    ) {
+        UserEntity user = resolveTenantUser(actor, userId);
+        List<AttendanceSummaryEntity> summaries = attendanceSummaryRepository.findByUserIdAndMonth(userId, month)
+                .stream()
+                .toList();
+        return aggregateMonthlySummary(
+                summaries,
+                "tenantId=%s, userId=%s, month=%s".formatted(actor.tenantId(), userId, month),
+                user.getFullName(),
+                normalizedMonth
+        );
+    }
+
+    private AttendanceReportResponse buildTeamReport(AuthenticatedUser actor, LocalDate month, String normalizedMonth) {
+        List<String> userIds = userRepository.findAllByTenantId(actor.tenantId())
+                .stream()
+                .map(UserEntity::getId)
+                .toList();
+        if (userIds.isEmpty()) {
+            return emptyReport(null, normalizedMonth);
+        }
+
+        List<AttendanceSummaryEntity> summaries = attendanceSummaryRepository.findAllByMonthAndUserIdIn(month, userIds);
+        return aggregateMonthlySummary(
+                summaries,
+                "tenantId=%s, month=%s".formatted(actor.tenantId(), month),
+                null,
+                normalizedMonth
+        );
+    }
+
+    private AttendanceReportResponse aggregateMonthlySummary(
+            List<AttendanceSummaryEntity> summaries,
+            String context,
+            String userFullName,
+            String normalizedMonth
+    ) {
+        if (summaries == null || summaries.isEmpty()) {
+            return emptyReport(userFullName, normalizedMonth);
+        }
+
+        long present = 0;
+        long absent = 0;
+        long halfDay = 0;
+        long total = 0;
+
+        for (AttendanceSummaryEntity summary : summaries) {
+            long summaryPresent = safeCount(summary.getPresentCount());
+            long summaryAbsent = safeCount(summary.getAbsentCount());
+            long summaryHalfDay = safeCount(summary.getHalfDayCount());
+            long summaryTotal = safeCount(summary.getTotalCount());
+
+            if (summaryPresent + summaryAbsent + summaryHalfDay != summaryTotal) {
+                log.warn(
+                        "Attendance summary total mismatch for {} and summaryId={}: present={}, absent={}, halfDay={}, total={}",
+                        context,
+                        summary.getId(),
+                        summaryPresent,
+                        summaryAbsent,
+                        summaryHalfDay,
+                        summaryTotal
+                );
+            }
+
+            present += summaryPresent;
+            absent += summaryAbsent;
+            halfDay += summaryHalfDay;
+            total += summaryTotal;
+        }
 
         return AttendanceReportResponse.builder()
+                .month(normalizedMonth)
                 .present(present)
-                .halfDay(halfDay)
                 .absent(absent)
+                .halfDay(halfDay)
                 .total(total)
+                .effectivePresent(calculateEffectivePresent(present, halfDay))
+                .userFullName(userFullName)
                 .build();
     }
 
-    private AttendanceReportResponse buildTeamReport(AuthenticatedUser actor, LocalDate fromDate, LocalDate toDate) {
-        long teamMemberCount = userRepository.countByTenantIdAndRoleIn(actor.tenantId(), TEAM_ATTENDANCE_ROLES);
-        if (teamMemberCount <= 0) {
-            return AttendanceReportResponse.builder()
-                    .present(0)
-                    .halfDay(0)
-                    .absent(0)
-                    .total(0)
-                    .build();
-        }
-
-        List<AttendanceStatusCountProjection> aggregatedRows = attendanceRepository.countByStatusBetweenDates(fromDate, toDate);
-        long[] counts = extractPresentAndHalfDayCounts(aggregatedRows);
-        long present = counts[0];
-        long halfDay = counts[1];
-        long total = teamMemberCount * calculateDayCount(fromDate, toDate);
-        long absent = Math.max(0, total - present - halfDay);
-
+    private AttendanceReportResponse emptyReport(String userFullName, String normalizedMonth) {
         return AttendanceReportResponse.builder()
-                .present(present)
-                .halfDay(halfDay)
-                .absent(absent)
-                .total(total)
+                .month(normalizedMonth)
+                .present(0)
+                .absent(0)
+                .halfDay(0)
+                .total(0)
+                .effectivePresent(BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP))
+                .userFullName(userFullName)
                 .build();
     }
 
-    private DateRange resolveReportDateRange(LocalDate fromDate, LocalDate toDate) {
-        if (fromDate == null && toDate == null) {
-            LocalDate today = today();
-            return new DateRange(today, today);
+    private YearMonth resolveReportMonth(String month) {
+        if (month == null || month.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "month is required in YYYY-MM format");
         }
 
-        LocalDate effectiveFrom = fromDate != null ? fromDate : toDate;
-        LocalDate effectiveTo = toDate != null ? toDate : fromDate;
-        if (effectiveFrom.isAfter(effectiveTo)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "from cannot be after to");
+        try {
+            return YearMonth.parse(month.trim());
+        } catch (Exception exception) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "month must be in YYYY-MM format");
         }
-
-        return new DateRange(effectiveFrom, effectiveTo);
     }
 
-    private long calculateDayCount(LocalDate fromDate, LocalDate toDate) {
-        return ChronoUnit.DAYS.between(fromDate, toDate) + 1;
+    private BigDecimal calculateEffectivePresent(long present, long halfDay) {
+        return BigDecimal.valueOf(present)
+                .add(BigDecimal.valueOf(halfDay).multiply(HALF_DAY_PRESENT_FACTOR))
+                .setScale(1, RoundingMode.HALF_UP);
     }
 
-    private record DateRange(LocalDate fromDate, LocalDate toDate) {
+    private UserEntity resolveTenantUser(AuthenticatedUser actor, String userId) {
+        return userRepository.findByIdAndTenantId(userId, actor.tenantId())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "User not found"));
+    }
+
+    private long safeCount(Integer value) {
+        return value == null ? 0 : value.longValue();
     }
 
     private AttendanceResponse toResponse(AttendanceEntity entity) {

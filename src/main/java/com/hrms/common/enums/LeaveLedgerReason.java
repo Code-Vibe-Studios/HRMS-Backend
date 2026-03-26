@@ -4,5 +4,6 @@ public enum LeaveLedgerReason {
     ACCRUAL,
     APPLIED,
     CANCELLED,
-    POLICY_ADJUSTMENT
+    POLICY_ADJUSTMENT,
+    IMPORT
 }

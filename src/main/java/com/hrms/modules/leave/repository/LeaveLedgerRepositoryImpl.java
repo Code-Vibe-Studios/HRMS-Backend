@@ -10,6 +10,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -56,7 +57,6 @@ public class LeaveLedgerRepositoryImpl implements LeaveLedgerQueryRepository {
                       and (
                             u.full_name like :search
                             or u.email like :search
-                            or u.id like :search
                       )
                     """);
         }
@@ -115,21 +115,13 @@ public class LeaveLedgerRepositoryImpl implements LeaveLedgerQueryRepository {
                     
                       and ll.user_id = :actorUserId
                     """);
-            return;
-        }
-
-        if (actorRole == Role.HR) {
-            whereClause.append("""
-                    
-                      and (ll.user_id = :actorUserId or u.role = 'EMPLOYEE')
-                    """);
         }
     }
 
     private void bindParameters(Query query, LeaveLedgerQueryCriteria criteria) {
         query.setParameter("tenantId", criteria.tenantId().toString());
 
-        if (criteria.actorRole() == Role.EMPLOYEE || criteria.actorRole() == Role.HR) {
+        if (criteria.actorRole() == Role.EMPLOYEE) {
             query.setParameter("actorUserId", criteria.actorUserId());
         }
 
@@ -150,13 +142,23 @@ public class LeaveLedgerRepositoryImpl implements LeaveLedgerQueryRepository {
     private LeaveLedgerQueryRow mapRow(Object[] row) {
         return new LeaveLedgerQueryRow(
                 (String) row[0],
-                ((Number) row[1]).intValue(),
+                toBigDecimal(row[1]),
                 LeaveLedgerReason.valueOf((String) row[2]),
                 (String) row[3],
                 toInstant(row[4]),
                 (String) row[5],
                 (String) row[6]
         );
+    }
+
+    private BigDecimal toBigDecimal(Object value) {
+        if (value instanceof BigDecimal bigDecimal) {
+            return bigDecimal;
+        }
+        if (value instanceof Number number) {
+            return BigDecimal.valueOf(number.doubleValue());
+        }
+        return null;
     }
 
     private Instant toInstant(Object value) {

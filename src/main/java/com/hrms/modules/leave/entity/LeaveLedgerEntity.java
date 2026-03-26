@@ -16,7 +16,9 @@ import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 @Getter
@@ -44,15 +46,22 @@ public class LeaveLedgerEntity {
     @Column(name = "leave_type_id", length = 36, nullable = false)
     private UUID leaveTypeId;
 
-    @Column(name = "change_amount", nullable = false)
-    private Integer changeValue;
+    @Column(name = "change_amount", nullable = false, precision = 10, scale = 2)
+    private BigDecimal changeValue;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private LeaveLedgerReason reason;
 
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "batch_id", length = 36)
+    private UUID batchId;
+
     @Column(name = "reference_id", length = 64)
     private String referenceId;
+
+    @Column(name = "import_month")
+    private LocalDate importMonth;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

@@ -4,6 +4,7 @@ import com.hrms.common.exception.ApiException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.exception.FlywayValidateException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceProperties;
 import org.springframework.http.HttpStatus;
@@ -42,7 +43,20 @@ public class TenantFlywayMigrationService {
                 .placeholders(Map.of("master_catalog", masterCatalog))
                 .load();
 
-        flyway.migrate();
+        try {
+            flyway.migrate();
+        } catch (FlywayValidateException exception) {
+            if (!isFailedMigrationValidation(exception)) {
+                throw exception;
+            }
+
+            log.warn(
+                    "Detected failed Flyway migration history for tenant database {}. Repairing and retrying migration.",
+                    databaseName
+            );
+            flyway.repair();
+            flyway.migrate();
+        }
         log.info("Tenant Flyway migration completed for database: {}", databaseName);
     }
 
@@ -57,5 +71,10 @@ public class TenantFlywayMigrationService {
         String baseUrl = matcher.group(1);
         String queryPart = matcher.group(3) != null ? matcher.group(3) : "";
         return baseUrl + databaseName + queryPart;
+    }
+
+    private boolean isFailedMigrationValidation(FlywayValidateException exception) {
+        String message = exception.getMessage();
+        return message != null && message.contains("Detected failed migration");
     }
 }

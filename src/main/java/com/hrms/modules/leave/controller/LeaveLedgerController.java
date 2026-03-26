@@ -21,7 +21,7 @@ public class LeaveLedgerController {
     @GetMapping("/me")
     @PreAuthorize("hasAnyRole('EMPLOYEE', 'HR', 'ADMIN')")
     public ResponseEntity<Page<LeaveLedgerResponse>> getMyLedger(
-            @RequestParam(required = false) String month,
+            @RequestParam("month") String month,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
@@ -29,13 +29,13 @@ public class LeaveLedgerController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('HR', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'HR', 'ADMIN')")
     public ResponseEntity<Page<LeaveLedgerResponse>> getLedger(
-            @RequestParam(required = false) String month,
-            @RequestParam(required = false) String userId,
-            @RequestParam(required = false) String search,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size
+            @RequestParam("month") String month,
+            @RequestParam(value = "userId", required = false) String userId,
+            @RequestParam(value = "search", required = false) String search,
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size
     ) {
         return ResponseEntity.ok(leaveLedgerService.getLedger(month, userId, search, page, size));
     }
