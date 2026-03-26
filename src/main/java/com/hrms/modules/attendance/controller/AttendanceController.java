@@ -51,7 +51,7 @@ public class AttendanceController {
     }
 
     @GetMapping("/report")
-    @PreAuthorize("hasAnyRole('EMPLOYEE', 'HR')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'HR', 'ADMIN')")
     public ResponseEntity<AttendanceReportResponse> getAttendanceReport(
             @RequestParam(value = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
             @RequestParam(value = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate

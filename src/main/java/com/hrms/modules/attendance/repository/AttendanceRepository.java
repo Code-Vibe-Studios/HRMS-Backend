@@ -1,6 +1,7 @@
 package com.hrms.modules.attendance.repository;
 
 import com.hrms.modules.attendance.entity.AttendanceEntity;
+import com.hrms.modules.attendance.repository.projection.AttendanceStatusCountProjection;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -44,9 +45,26 @@ public interface AttendanceRepository extends JpaRepository<AttendanceEntity, UU
 
     long countByDateAndUserIdIn(LocalDate date, Collection<String> userIds);
 
-    @Query("select a.status, count(a) from AttendanceEntity a where a.userId = :userId and a.date between :fromDate and :toDate group by a.status")
-    List<Object[]> countByStatusBetweenDatesForUser(
+    @Query("""
+            select a.status as status, count(a) as count
+            from AttendanceEntity a
+            where a.userId = :userId
+              and a.date between :fromDate and :toDate
+            group by a.status
+            """)
+    List<AttendanceStatusCountProjection> countByStatusBetweenDatesForUser(
             @Param("userId") String userId,
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate
+    );
+
+    @Query("""
+            select a.status as status, count(a) as count
+            from AttendanceEntity a
+            where a.date between :fromDate and :toDate
+            group by a.status
+            """)
+    List<AttendanceStatusCountProjection> countByStatusBetweenDates(
             @Param("fromDate") LocalDate fromDate,
             @Param("toDate") LocalDate toDate
     );
