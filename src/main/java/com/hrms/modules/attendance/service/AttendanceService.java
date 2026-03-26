@@ -5,10 +5,12 @@ import com.hrms.auth.security.SecurityUtils;
 import com.hrms.common.enums.AttendanceStatus;
 import com.hrms.common.enums.Role;
 import com.hrms.common.exception.ApiException;
+import com.hrms.master.repository.UserRepository;
 import com.hrms.modules.attendance.dto.AttendanceReportResponse;
 import com.hrms.modules.attendance.dto.AttendanceResponse;
 import com.hrms.modules.attendance.entity.AttendanceEntity;
 import com.hrms.modules.attendance.repository.AttendanceRepository;
+import com.hrms.modules.attendance.repository.projection.AttendanceStatusCountProjection;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -24,6 +26,7 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -32,8 +35,10 @@ public class AttendanceService {
 
     private static final BigDecimal FULL_DAY_THRESHOLD_HOURS = BigDecimal.valueOf(8);
     private static final Clock UTC_CLOCK = Clock.systemUTC();
+    private static final Set<Role> TEAM_ATTENDANCE_ROLES = Set.of(Role.EMPLOYEE, Role.HR);
 
     private final AttendanceRepository attendanceRepository;
+    private final UserRepository userRepository;
 
     @Transactional(transactionManager = "tenantTransactionManager")
     public AttendanceResponse clockIn() {
@@ -126,22 +131,16 @@ public class AttendanceService {
         AuthenticatedUser actor = SecurityUtils.currentUser();
         ensureTenantUser(actor);
 
-        LocalDate effectiveFrom = fromDate;
-        LocalDate effectiveTo = toDate;
-        if (effectiveFrom == null || effectiveTo == null) {
-            LocalDate today = today();
-            effectiveFrom = today;
-            effectiveTo = today;
-        }
-        if (effectiveFrom.isAfter(effectiveTo)) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "from cannot be after to");
+        DateRange dateRange = resolveReportDateRange(fromDate, toDate);
+        if (actor.role() == Role.EMPLOYEE) {
+            return buildEmployeeReport(actor.userId(), dateRange.fromDate(), dateRange.toDate());
         }
 
-        if (actor.role() != Role.EMPLOYEE && actor.role() != Role.HR) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "Only EMPLOYEE and HR can access attendance analytics");
+        if (actor.role() != Role.HR && actor.role() != Role.ADMIN) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "Only EMPLOYEE, HR and ADMIN can access attendance analytics");
         }
 
-        return buildEmployeeReport(actor.userId(), effectiveFrom, effectiveTo);
+        return buildTeamReport(actor, dateRange.fromDate(), dateRange.toDate());
     }
 
     public AttendanceReportResponse getMyMonthlyAttendanceReport() {
@@ -228,19 +227,17 @@ public class AttendanceService {
         return BigDecimal.valueOf(hours).setScale(2, RoundingMode.HALF_UP);
     }
 
-    private long[] extractPresentAndHalfDayCounts(List<Object[]> rows) {
+    private long[] extractPresentAndHalfDayCounts(List<AttendanceStatusCountProjection> rows) {
         long present = 0;
         long halfDay = 0;
 
-        for (Object[] row : rows) {
-            if (row == null || row.length < 2 || row[0] == null || row[1] == null) {
+        for (AttendanceStatusCountProjection row : rows) {
+            if (row == null || row.getStatus() == null) {
                 continue;
             }
 
-            AttendanceStatus status = row[0] instanceof AttendanceStatus
-                    ? (AttendanceStatus) row[0]
-                    : AttendanceStatus.valueOf(row[0].toString());
-            long count = ((Number) row[1]).longValue();
+            AttendanceStatus status = row.getStatus();
+            long count = row.getCount();
 
             if (status == AttendanceStatus.PRESENT) {
                 present += count;
@@ -267,20 +264,68 @@ public class AttendanceService {
     }
 
     private AttendanceReportResponse buildEmployeeReport(String userId, LocalDate fromDate, LocalDate toDate) {
-        List<Object[]> aggregatedRows = attendanceRepository.countByStatusBetweenDatesForUser(userId, fromDate, toDate);
+        List<AttendanceStatusCountProjection> aggregatedRows =
+                attendanceRepository.countByStatusBetweenDatesForUser(userId, fromDate, toDate);
         long[] counts = extractPresentAndHalfDayCounts(aggregatedRows);
         long present = counts[0];
         long halfDay = counts[1];
-        long recorded = present + halfDay;
-
-        long dayCount = ChronoUnit.DAYS.between(fromDate, toDate) + 1;
-        long absent = Math.max(0, dayCount - recorded);
+        long total = calculateDayCount(fromDate, toDate);
+        long absent = Math.max(0, total - present - halfDay);
 
         return AttendanceReportResponse.builder()
                 .present(present)
                 .halfDay(halfDay)
                 .absent(absent)
+                .total(total)
                 .build();
+    }
+
+    private AttendanceReportResponse buildTeamReport(AuthenticatedUser actor, LocalDate fromDate, LocalDate toDate) {
+        long teamMemberCount = userRepository.countByTenantIdAndRoleIn(actor.tenantId(), TEAM_ATTENDANCE_ROLES);
+        if (teamMemberCount <= 0) {
+            return AttendanceReportResponse.builder()
+                    .present(0)
+                    .halfDay(0)
+                    .absent(0)
+                    .total(0)
+                    .build();
+        }
+
+        List<AttendanceStatusCountProjection> aggregatedRows = attendanceRepository.countByStatusBetweenDates(fromDate, toDate);
+        long[] counts = extractPresentAndHalfDayCounts(aggregatedRows);
+        long present = counts[0];
+        long halfDay = counts[1];
+        long total = teamMemberCount * calculateDayCount(fromDate, toDate);
+        long absent = Math.max(0, total - present - halfDay);
+
+        return AttendanceReportResponse.builder()
+                .present(present)
+                .halfDay(halfDay)
+                .absent(absent)
+                .total(total)
+                .build();
+    }
+
+    private DateRange resolveReportDateRange(LocalDate fromDate, LocalDate toDate) {
+        if (fromDate == null && toDate == null) {
+            LocalDate today = today();
+            return new DateRange(today, today);
+        }
+
+        LocalDate effectiveFrom = fromDate != null ? fromDate : toDate;
+        LocalDate effectiveTo = toDate != null ? toDate : fromDate;
+        if (effectiveFrom.isAfter(effectiveTo)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "from cannot be after to");
+        }
+
+        return new DateRange(effectiveFrom, effectiveTo);
+    }
+
+    private long calculateDayCount(LocalDate fromDate, LocalDate toDate) {
+        return ChronoUnit.DAYS.between(fromDate, toDate) + 1;
+    }
+
+    private record DateRange(LocalDate fromDate, LocalDate toDate) {
     }
 
     private AttendanceResponse toResponse(AttendanceEntity entity) {

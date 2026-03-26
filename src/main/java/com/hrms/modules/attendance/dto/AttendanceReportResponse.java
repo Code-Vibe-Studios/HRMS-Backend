@@ -6,6 +6,7 @@ import lombok.Builder;
 public record AttendanceReportResponse(
         long present,
         long halfDay,
-        long absent
+        long absent,
+        long total
 ) {
 }

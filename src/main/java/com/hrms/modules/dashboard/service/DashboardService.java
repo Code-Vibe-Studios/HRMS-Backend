@@ -11,20 +11,14 @@ import com.hrms.modules.attendance.entity.AttendanceEntity;
 import com.hrms.modules.attendance.repository.AttendanceRepository;
 import com.hrms.modules.dashboard.dto.DashboardResponse;
 import com.hrms.modules.leave.dto.LeaveBalanceResponse;
-import com.hrms.modules.leave.entity.LeaveBalanceEntity;
-import com.hrms.modules.leave.entity.LeaveTypeEntity;
-import com.hrms.modules.leave.repository.LeaveBalanceRepository;
 import com.hrms.modules.leave.repository.LeaveRequestRepository;
-import com.hrms.modules.leave.repository.LeaveTypeRepository;
+import com.hrms.modules.leave.service.LeaveBalanceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -33,8 +27,7 @@ public class DashboardService {
     private final UserRepository userRepository;
     private final AttendanceRepository attendanceRepository;
     private final LeaveRequestRepository leaveRequestRepository;
-    private final LeaveBalanceRepository leaveBalanceRepository;
-    private final LeaveTypeRepository leaveTypeRepository;
+    private final LeaveBalanceService leaveBalanceService;
 
     public DashboardResponse getDashboard() {
         AuthenticatedUser actor = SecurityUtils.currentUser();
@@ -90,20 +83,7 @@ public class DashboardService {
     }
 
     private DashboardResponse getEmployeeDashboard(AuthenticatedUser actor) {
-        List<LeaveBalanceEntity> balances = leaveBalanceRepository.findAllByUserIdOrderByCreatedAtDesc(actor.userId());
-        Map<UUID, String> leaveTypeNames = leaveTypeRepository.findAllByOrderByNameAsc()
-                .stream()
-                .collect(Collectors.toMap(LeaveTypeEntity::getId, LeaveTypeEntity::getName, (left, right) -> left));
-
-        List<LeaveBalanceResponse> balanceSummary = balances.stream()
-                .map(balance -> LeaveBalanceResponse.builder()
-                        .leaveTypeId(balance.getLeaveTypeId())
-                        .leaveTypeName(leaveTypeNames.getOrDefault(balance.getLeaveTypeId(), "UNKNOWN"))
-                        .total(balance.getTotal())
-                        .used(balance.getUsed())
-                        .remaining(balance.getRemaining())
-                        .build())
-                .toList();
+        List<LeaveBalanceResponse> balanceSummary = leaveBalanceService.getMyBalance();
 
         List<AttendanceResponse> recentAttendance = attendanceRepository.findTop7ByUserIdOrderByDateDescCreatedAtDesc(actor.userId())
                 .stream()
