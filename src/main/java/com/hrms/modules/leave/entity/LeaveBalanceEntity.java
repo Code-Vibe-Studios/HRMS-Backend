@@ -15,6 +15,7 @@ import lombok.Setter;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
@@ -43,14 +44,14 @@ public class LeaveBalanceEntity {
     @Column(name = "leave_type_id", length = 36, nullable = false)
     private UUID leaveTypeId;
 
-    @Column(nullable = false)
-    private Integer total;
+    @Column(nullable = false, precision = 10, scale = 2)
+    private BigDecimal total;
 
-    @Column(nullable = false)
-    private Integer used;
+    @Column(nullable = false, precision = 10, scale = 2)
+    private BigDecimal used;
 
-    @Column(nullable = false)
-    private Integer remaining;
+    @Column(nullable = false, precision = 10, scale = 2)
+    private BigDecimal remaining;
 
     @Column(name = "last_accrual_on")
     private LocalDate lastAccrualOn;

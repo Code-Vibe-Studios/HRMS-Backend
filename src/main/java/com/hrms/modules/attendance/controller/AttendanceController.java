@@ -53,10 +53,10 @@ public class AttendanceController {
     @GetMapping("/report")
     @PreAuthorize("hasAnyRole('EMPLOYEE', 'HR', 'ADMIN')")
     public ResponseEntity<AttendanceReportResponse> getAttendanceReport(
-            @RequestParam(value = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fromDate,
-            @RequestParam(value = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate toDate
+            @RequestParam("month") String month,
+            @RequestParam(value = "userId", required = false) String userId
     ) {
-        return ResponseEntity.ok(attendanceService.getAttendanceReport(fromDate, toDate));
+        return ResponseEntity.ok(attendanceService.getAttendanceReport(month, userId));
     }
 
     @GetMapping("/me/monthly")

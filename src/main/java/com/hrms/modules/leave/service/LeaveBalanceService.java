@@ -19,11 +19,16 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
+
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.decimal;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.scale;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.ZERO;
 
 @Service
 @RequiredArgsConstructor
@@ -75,7 +80,7 @@ public class LeaveBalanceService {
         ensureRole(actor, Role.HR);
         tenantUserLookupService.getTenantUser(userId, actor.tenantId());
 
-        if (request.used() > request.total()) {
+        if (scale(request.used()).compareTo(scale(request.total())) > 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "used cannot be greater than total");
         }
 
@@ -87,13 +92,13 @@ public class LeaveBalanceService {
                         .id(UUID.randomUUID())
                         .userId(userId)
                         .leaveTypeId(request.leaveTypeId())
-                        .total(0)
-                        .used(0)
-                        .remaining(0)
+                        .total(ZERO)
+                        .used(ZERO)
+                        .remaining(ZERO)
                         .build());
 
-        int remaining = request.total() - request.used();
-        int currentRemaining = balance.getRemaining() != null ? balance.getRemaining() : 0;
+        BigDecimal remaining = scale(request.total()).subtract(scale(request.used()));
+        BigDecimal currentRemaining = scale(balance.getRemaining());
         balance.setTotal(request.total());
         balance.setUsed(request.used());
         balance.setRemaining(remaining);
@@ -101,7 +106,7 @@ public class LeaveBalanceService {
         LeaveBalanceEntity saved = leaveLedgerWriteService.applyPolicyAdjustment(
                 balance,
                 actor.tenantId(),
-                remaining - currentRemaining,
+                remaining.subtract(currentRemaining),
                 "BALANCE_OVERRIDE"
         );
         return toResponse(saved, leaveType.getName());
@@ -122,7 +127,7 @@ public class LeaveBalanceService {
         LeaveBalanceEntity balance = leaveBalanceRepository.findByUserIdAndLeaveTypeId(userId, leaveTypeId)
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Leave balance not initialized for user"));
 
-        if (balance.getRemaining() < daysRequested) {
+        if (scale(balance.getRemaining()).compareTo(decimal(daysRequested)) < 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Insufficient leave balance");
         }
     }
@@ -136,12 +141,13 @@ public class LeaveBalanceService {
         LeaveBalanceEntity balance = leaveBalanceRepository.findByUserIdAndLeaveTypeIdForUpdate(userId, leaveTypeId)
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Leave balance not initialized for user"));
 
-        if (balance.getRemaining() < daysRequested) {
+        BigDecimal requestedDays = decimal(daysRequested);
+        if (scale(balance.getRemaining()).compareTo(requestedDays) < 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Insufficient leave balance");
         }
 
-        balance.setUsed(balance.getUsed() + daysRequested);
-        balance.setRemaining(balance.getRemaining() - daysRequested);
+        balance.setUsed(scale(balance.getUsed()).add(requestedDays));
+        balance.setRemaining(scale(balance.getRemaining()).subtract(requestedDays));
         leaveBalanceRepository.save(balance);
     }
 
@@ -159,9 +165,9 @@ public class LeaveBalanceService {
         return LeaveBalanceResponse.builder()
                 .leaveTypeId(leaveType.getId())
                 .leaveTypeName(leaveType.getName())
-                .total(0)
-                .used(0)
-                .remaining(0)
+                .total(ZERO)
+                .used(ZERO)
+                .remaining(ZERO)
                 .build();
     }
 

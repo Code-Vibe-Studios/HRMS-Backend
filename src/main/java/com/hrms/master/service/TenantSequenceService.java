@@ -25,4 +25,19 @@ public class TenantSequenceService {
         tenantSequenceRepository.save(sequence);
         return next;
     }
+
+    @Transactional(transactionManager = "masterTransactionManager")
+    public long reserveUserSequences(UUID tenantId, int count) {
+        if (count <= 0) {
+            throw new IllegalArgumentException("count must be greater than 0");
+        }
+
+        TenantSequenceEntity sequence = tenantSequenceRepository.findByTenantIdForUpdate(tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tenant sequence not initialized"));
+
+        long start = sequence.getLastSequence() + 1;
+        sequence.setLastSequence(sequence.getLastSequence() + count);
+        tenantSequenceRepository.save(sequence);
+        return start;
+    }
 }

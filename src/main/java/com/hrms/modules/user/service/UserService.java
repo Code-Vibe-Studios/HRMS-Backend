@@ -121,7 +121,7 @@ public class UserService {
 
         List<UserEntity> users = actor.role() == Role.ADMIN
                 ? userRepository.searchUsersForAdmin(tenantId, normalizedQuery, 10)
-                : userRepository.searchUsersForHr(tenantId, actor.userId(), normalizedQuery, 10);
+                : userRepository.searchUsersForHr(tenantId, normalizedQuery, 10);
 
         return users.stream()
                 .map(user -> new UserSearchResponse(user.getId(), user.getFullName(), user.getEmail()))

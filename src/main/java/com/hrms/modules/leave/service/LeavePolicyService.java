@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
@@ -39,6 +40,11 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.ZERO;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.decimal;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.maxZero;
+import static com.hrms.modules.leave.util.LeaveDecimalUtils.scale;
 
 @Slf4j
 @Service
@@ -179,7 +185,7 @@ public class LeavePolicyService {
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Leave balance not initialized for user"));
 
         if (policy == null) {
-            if (balance.getRemaining() < daysRequested) {
+            if (scale(balance.getRemaining()).compareTo(decimal(daysRequested)) < 0) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "Insufficient leave balance");
             }
             return false;
@@ -189,7 +195,7 @@ public class LeavePolicyService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Leave application is not allowed during probation");
         }
 
-        boolean lop = balance.getRemaining() < daysRequested;
+        boolean lop = scale(balance.getRemaining()).compareTo(decimal(daysRequested)) < 0;
         if (lop && !policy.isAllowNegative()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Insufficient leave balance");
         }
@@ -211,7 +217,7 @@ public class LeavePolicyService {
         LeavePolicyEntity policy = leavePolicyRepository.findByTenantIdAndLeaveTypeId(tenantId, leaveTypeId)
                 .orElse(null);
 
-        boolean lop = balance.getRemaining() < daysRequested;
+        boolean lop = scale(balance.getRemaining()).compareTo(decimal(daysRequested)) < 0;
         if ((policy == null || !policy.isAllowNegative()) && lop) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Insufficient leave balance");
         }
@@ -327,13 +333,14 @@ public class LeavePolicyService {
                     continue;
                 }
 
-                int previousRemaining = balance.getRemaining() != null ? balance.getRemaining() : 0;
-                int carryForward = Math.min(Math.max(balance.getRemaining(), 0), policy.getMaxCarryForward());
-                balance.setUsed(0);
+                BigDecimal previousRemaining = scale(balance.getRemaining());
+                BigDecimal carryForward = maxZero(scale(balance.getRemaining()))
+                        .min(decimal(policy.getMaxCarryForward()));
+                balance.setUsed(ZERO);
                 balance.setLastCarryForwardYear(targetYear);
 
                 if (policy.getAccrualType() == AccrualType.YEARLY) {
-                    int total = carryForward + policy.getAccrualRate();
+                    BigDecimal total = carryForward.add(decimal(policy.getAccrualRate()));
                     balance.setTotal(total);
                     balance.setRemaining(total);
                     balance.setLastAccrualOn(resolveYearlyAccrualDate(joiningDate, asOfDate));
@@ -346,7 +353,7 @@ public class LeavePolicyService {
                 leaveLedgerWriteService.applyPolicyAdjustment(
                         balance,
                         tenantId,
-                        balance.getRemaining() - previousRemaining,
+                        scale(balance.getRemaining()).subtract(previousRemaining),
                         policy.getId().toString()
                 );
             }
@@ -413,11 +420,12 @@ public class LeavePolicyService {
 
             log.info("Recalculating leave balance for user={}, leaveType={}", user.getId(), policy.getLeaveTypeId());
 
-            int used = balance.getUsed() != null ? balance.getUsed() : 0;
-            int previousRemaining = balance.getRemaining() != null ? balance.getRemaining() : 0;
+            BigDecimal total = decimal(recalculatedTotal);
+            BigDecimal used = scale(balance.getUsed());
+            BigDecimal previousRemaining = scale(balance.getRemaining());
 
-            balance.setTotal(recalculatedTotal);
-            balance.setRemaining(Math.max(0, recalculatedTotal - used));
+            balance.setTotal(total);
+            balance.setRemaining(maxZero(total.subtract(used)));
             balance.setLastAccrualOn(resolveLastAccrualOn(policy, joiningDate, asOfDate));
             if (balance.getLastCarryForwardYear() == null) {
                 balance.setLastCarryForwardYear(asOfDate.getYear());
@@ -426,7 +434,7 @@ public class LeavePolicyService {
             leaveLedgerWriteService.applyPolicyAdjustment(
                     balance,
                     policy.getTenantId(),
-                    balance.getRemaining() - previousRemaining,
+                    scale(balance.getRemaining()).subtract(previousRemaining),
                     referenceId
             );
         }
@@ -449,13 +457,13 @@ public class LeavePolicyService {
             LocalDate joiningDate,
             LocalDate asOfDate
     ) {
-        int total = calculatePolicyAllocation(policy, joiningDate, asOfDate);
+        BigDecimal total = decimal(calculatePolicyAllocation(policy, joiningDate, asOfDate));
         return LeaveBalanceEntity.builder()
                 .id(UUID.randomUUID())
                 .userId(userId)
                 .leaveTypeId(leaveTypeId)
                 .total(total)
-                .used(0)
+                .used(ZERO)
                 .remaining(total)
                 .lastAccrualOn(resolveLastAccrualOn(policy, joiningDate, asOfDate))
                 .lastCarryForwardYear(asOfDate.getYear())

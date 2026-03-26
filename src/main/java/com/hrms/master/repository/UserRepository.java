@@ -73,6 +73,18 @@ public interface UserRepository extends JpaRepository<UserEntity, String> {
     @Query("""
             select u from UserEntity u
             where u.tenantId = :tenantId
+              and u.role in :roles
+              and u.isDeleted = false
+            order by u.email asc
+            """)
+    List<UserEntity> findAllByTenantIdAndRoleIn(
+            @Param("tenantId") UUID tenantId,
+            @Param("roles") Collection<Role> roles
+    );
+
+    @Query("""
+            select u from UserEntity u
+            where u.tenantId = :tenantId
               and u.role = :role
               and u.isDeleted = false
             order by u.email asc
@@ -133,6 +145,14 @@ public interface UserRepository extends JpaRepository<UserEntity, String> {
             select u from UserEntity u
             where u.tenantId = :tenantId
               and u.isDeleted = false
+              and u.email in :emails
+            """)
+    List<UserEntity> findAllByTenantIdAndEmailIn(@Param("tenantId") UUID tenantId, @Param("emails") Collection<String> emails);
+
+    @Query("""
+            select u from UserEntity u
+            where u.tenantId = :tenantId
+              and u.isDeleted = false
               and u.id in :userIds
             """)
     List<UserEntity> findAllByTenantIdAndIdIn(@Param("tenantId") UUID tenantId, @Param("userIds") Collection<String> userIds);
@@ -144,7 +164,6 @@ public interface UserRepository extends JpaRepository<UserEntity, String> {
               and (
                     u.fullName like :query
                     or u.email like :query
-                    or u.id like :query
               )
             order by u.fullName asc, u.email asc
             """)
@@ -162,22 +181,19 @@ public interface UserRepository extends JpaRepository<UserEntity, String> {
             select u from UserEntity u
             where u.tenantId = :tenantId
               and u.isDeleted = false
-              and (u.role = com.hrms.common.enums.Role.EMPLOYEE or u.id = :actorUserId)
               and (
                     u.fullName like :query
                     or u.email like :query
-                    or u.id like :query
               )
-            order by case when u.id = :actorUserId then 0 else 1 end, u.fullName asc, u.email asc
+            order by u.fullName asc, u.email asc
             """)
     List<UserEntity> searchUsersForHr(
             @Param("tenantId") UUID tenantId,
-            @Param("actorUserId") String actorUserId,
             @Param("query") String query,
             Pageable pageable
     );
 
-    default List<UserEntity> searchUsersForHr(UUID tenantId, String actorUserId, String query, int limit) {
-        return searchUsersForHr(tenantId, actorUserId, query, Pageable.ofSize(limit));
+    default List<UserEntity> searchUsersForHr(UUID tenantId, String query, int limit) {
+        return searchUsersForHr(tenantId, query, Pageable.ofSize(limit));
     }
 }

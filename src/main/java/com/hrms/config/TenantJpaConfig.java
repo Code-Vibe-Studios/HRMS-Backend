@@ -23,7 +23,8 @@ import java.util.Map;
 @EnableJpaRepositories(
         basePackages = {
                 "com.hrms.modules.leave.repository",
-                "com.hrms.modules.attendance.repository"
+                "com.hrms.modules.attendance.repository",
+                "com.hrms.modules.imports.repository"
         },
         entityManagerFactoryRef = "tenantEntityManagerFactory",
         transactionManagerRef = "tenantTransactionManager"
@@ -52,7 +53,8 @@ public class TenantJpaConfig {
                 .dataSource(dataSource)
                 .packages(
                         "com.hrms.modules.leave.entity",
-                        "com.hrms.modules.attendance.entity"
+                        "com.hrms.modules.attendance.entity",
+                        "com.hrms.modules.imports.entity"
                 )
                 .persistenceUnit("tenant")
                 .properties(properties)
