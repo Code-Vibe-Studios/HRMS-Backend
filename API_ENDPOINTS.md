@@ -293,61 +293,102 @@ Response:
 ### `GET /attendance/report` (EMPLOYEE, HR, ADMIN)
 
 Role behavior:
-- EMPLOYEE: always gets own monthly report, even if `userId` is provided.
-- HR: can get own report, a specific tenant user's report, or a tenant-wide monthly aggregate.
-- ADMIN: can get a specific tenant user's report, or a tenant-wide monthly aggregate.
+- EMPLOYEE: always gets own report, even if `userId` is provided.
+- HR: can get own report, a specific tenant user's report, or a tenant-wide aggregate.
+- ADMIN: can get a specific tenant user's report, or a tenant-wide aggregate.
 
 Query params:
-- `month=YYYY-MM` (required)
+- `fromDate=YYYY-MM-DD` (required)
+- `toDate=YYYY-MM-DD` (required)
 - `userId=ACME-0007` (optional)
 
 Notes:
-- The response prefers `attendance_summary` when imported monthly summary rows exist.
-- If summary rows are missing, the API falls back to aggregating the raw `attendance` rows for that month.
-- In raw-row fallback mode, `absent` remains `0` because absences are not stored in the `attendance` table.
+- `fromDate` must be on or before `toDate`.
+- Maximum allowed range is 1 year.
+- Aggregation prefers explicit rows in the `attendance` table.
+- For months fully covered by the requested range, if a user-month has no raw `attendance` rows but has imported `attendance_summary` data, the API falls back to `attendance_summary`.
+- For partial-month ranges, fallback is not applied because monthly summary data cannot be split safely into day-level partial totals.
+- One attendance row is allowed per user per day via the `uq_attendance_user_date` constraint.
+- Missing days are not synthesized into `ABSENT` rows because the system does not currently store daily absences or maintain a working-day calendar.
+- In the current schema, `absent` is `0` unless explicit `ABSENT` rows are introduced later.
 
 Sample requests:
 ```http
-GET /attendance/report?month=2026-03
+GET /attendance/report?fromDate=2026-03-01&toDate=2026-03-31
 Authorization: Bearer <jwt>
 ```
 
 ```http
-GET /attendance/report?month=2026-03&userId=ACME-0007
+GET /attendance/report?fromDate=2026-03-01&toDate=2026-03-31&userId=ACME-0007
 Authorization: Bearer <jwt>
 ```
 
 Response:
 ```json
 {
-  "month": "2026-03",
+  "fromDate": "2026-03-01",
+  "toDate": "2026-03-31",
   "present": 12,
-  "halfDay": 3,
   "absent": 0,
+  "halfDay": 3,
   "total": 15,
   "effectivePresent": 13.5,
   "userFullName": "Employee Name"
 }
 ```
 
-### `GET /attendance/me/monthly` (EMPLOYEE, HR)
+### `POST /attendance/export` (EMPLOYEE, HR, ADMIN)
 
-Returns current-month attendance analytics for the logged-in user.
-
-Sample request:
-```http
-GET /attendance/me/monthly
-Authorization: Bearer <jwt>
-```
-
-Response:
+Request:
 ```json
 {
-  "present": 12,
-  "halfDay": 3,
-  "absent": 2
+  "fromDate": "2026-03-01",
+  "toDate": "2026-03-31",
+  "userId": "ACME-0007"
 }
 ```
+
+Notes:
+- `userId` is optional.
+- Returns an `.xlsx` file.
+- Sheet 1: `Daywise`
+- Sheet 2: `Monthwise`
+- Workbook generation uses Apache POI `SXSSFWorkbook` for streaming writes.
+- `Monthwise` export uses the same fallback behavior as the report API for fully covered months with imported `attendance_summary` rows.
+- `Daywise` export uses only raw `attendance` rows.
+- If summary fallback is used, the `Daywise` sheet includes one informational row explaining that daywise attendance is not available for bulk-uploaded monthly summary data.
+- Missing days are not generated as absent rows.
+- Response headers:
+  - `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
+  - `Content-Disposition: attachment; filename=attendance-report.xlsx`
+- `Daywise` columns:
+  - `Date`
+  - `Employee Name`
+  - `Email`
+  - `Present`
+  - `Absent`
+  - `Half Day`
+  - `Total`
+- `Monthwise` columns:
+  - `Employee Name`
+  - `Email`
+  - `Month`
+  - `Present`
+  - `Absent`
+  - `Half Day`
+  - `Total`
+
+### `GET /attendance/me/monthly` (EMPLOYEE, HR)
+
+Legacy compatibility endpoint for older clients.
+
+Behavior:
+- returns the logged-in user's current-month attendance report
+- internally uses the date-range report logic with:
+  - `fromDate = first day of current month`
+  - `toDate = last day of current month`
+- supports the same monthly-summary fallback as `GET /attendance/report` when the current month is fully covered
+- same response shape as `GET /attendance/report`
 
 ### `GET /attendance` (HR, ADMIN)
 

@@ -3,10 +3,12 @@ package com.hrms.modules.attendance.dto;
 import lombok.Builder;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 @Builder
 public record AttendanceReportResponse(
-        String month,
+        LocalDate fromDate,
+        LocalDate toDate,
         long present,
         long absent,
         long halfDay,
