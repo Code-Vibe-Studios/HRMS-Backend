@@ -14,6 +14,7 @@ import com.hrms.modules.attendance.entity.AttendanceEntity;
 import com.hrms.modules.attendance.entity.AttendanceSummaryEntity;
 import com.hrms.modules.attendance.repository.AttendanceRepository;
 import com.hrms.modules.attendance.repository.AttendanceSummaryRepository;
+import com.hrms.modules.attendance.repository.projection.AttendanceStatusCountProjection;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,7 +31,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -267,15 +270,23 @@ public class AttendanceService {
             String normalizedMonth
     ) {
         UserEntity user = resolveTenantUser(actor, userId);
-        List<AttendanceSummaryEntity> summaries = attendanceSummaryRepository.findByUserIdAndMonth(userId, month)
-                .stream()
-                .toList();
-        return aggregateMonthlySummary(
-                summaries,
-                "tenantId=%s, userId=%s, month=%s".formatted(actor.tenantId(), userId, month),
-                user.getFullName(),
-                normalizedMonth
-        );
+        AttendanceTotals totals = attendanceSummaryRepository.findByUserIdAndMonth(userId, month)
+                .map(summary -> aggregateMonthlySummary(
+                        List.of(summary),
+                        "tenantId=%s, userId=%s, month=%s".formatted(actor.tenantId(), userId, month)
+                ))
+                .orElseGet(() -> {
+                    log.info(
+                            "Falling back to raw attendance rows for monthly report: tenantId={}, userId={}, month={}",
+                            actor.tenantId(),
+                            userId,
+                            month
+                    );
+                    return aggregateRecordedAttendance(
+                            attendanceRepository.countByStatusBetweenDatesForUser(userId, month, month.withDayOfMonth(month.lengthOfMonth()))
+                    );
+                });
+        return toMonthlyReportResponse(totals, user.getFullName(), normalizedMonth);
     }
 
     private AttendanceReportResponse buildTeamReport(AuthenticatedUser actor, LocalDate month, String normalizedMonth) {
@@ -288,22 +299,43 @@ public class AttendanceService {
         }
 
         List<AttendanceSummaryEntity> summaries = attendanceSummaryRepository.findAllByMonthAndUserIdIn(month, userIds);
-        return aggregateMonthlySummary(
+        AttendanceTotals totals = aggregateMonthlySummary(
                 summaries,
-                "tenantId=%s, month=%s".formatted(actor.tenantId(), month),
-                null,
-                normalizedMonth
+                "tenantId=%s, month=%s".formatted(actor.tenantId(), month)
         );
+
+        Set<String> summarizedUserIds = summaries.stream()
+                .map(AttendanceSummaryEntity::getUserId)
+                .collect(HashSet::new, Set::add, Set::addAll);
+        List<String> usersMissingSummary = userIds.stream()
+                .filter(userId -> !summarizedUserIds.contains(userId))
+                .toList();
+
+        if (!usersMissingSummary.isEmpty()) {
+            log.info(
+                    "Falling back to raw attendance rows for team monthly report: tenantId={}, month={}, missingUserCount={}",
+                    actor.tenantId(),
+                    month,
+                    usersMissingSummary.size()
+            );
+            totals = totals.add(aggregateRecordedAttendance(
+                    attendanceRepository.countByStatusBetweenDatesForUsers(
+                            usersMissingSummary,
+                            month,
+                            month.withDayOfMonth(month.lengthOfMonth())
+                    )
+            ));
+        }
+
+        return toMonthlyReportResponse(totals, null, normalizedMonth);
     }
 
-    private AttendanceReportResponse aggregateMonthlySummary(
+    private AttendanceTotals aggregateMonthlySummary(
             List<AttendanceSummaryEntity> summaries,
-            String context,
-            String userFullName,
-            String normalizedMonth
+            String context
     ) {
         if (summaries == null || summaries.isEmpty()) {
-            return emptyReport(userFullName, normalizedMonth);
+            return AttendanceTotals.empty();
         }
 
         long present = 0;
@@ -335,27 +367,46 @@ public class AttendanceService {
             total += summaryTotal;
         }
 
+        return new AttendanceTotals(present, absent, halfDay, total);
+    }
+
+    private AttendanceTotals aggregateRecordedAttendance(List<AttendanceStatusCountProjection> counts) {
+        if (counts == null || counts.isEmpty()) {
+            return AttendanceTotals.empty();
+        }
+
+        long present = 0;
+        long halfDay = 0;
+        for (AttendanceStatusCountProjection count : counts) {
+            if (count.getStatus() == AttendanceStatus.PRESENT) {
+                present += count.getCount();
+            } else if (count.getStatus() == AttendanceStatus.HALF_DAY) {
+                halfDay += count.getCount();
+            }
+        }
+
+        long total = present + halfDay;
+        return new AttendanceTotals(present, 0, halfDay, total);
+    }
+
+    private AttendanceReportResponse toMonthlyReportResponse(
+            AttendanceTotals totals,
+            String userFullName,
+            String normalizedMonth
+    ) {
         return AttendanceReportResponse.builder()
                 .month(normalizedMonth)
-                .present(present)
-                .absent(absent)
-                .halfDay(halfDay)
-                .total(total)
-                .effectivePresent(calculateEffectivePresent(present, halfDay))
+                .present(totals.present())
+                .absent(totals.absent())
+                .halfDay(totals.halfDay())
+                .total(totals.total())
+                .effectivePresent(calculateEffectivePresent(totals.present(), totals.halfDay()))
                 .userFullName(userFullName)
                 .build();
     }
 
     private AttendanceReportResponse emptyReport(String userFullName, String normalizedMonth) {
-        return AttendanceReportResponse.builder()
-                .month(normalizedMonth)
-                .present(0)
-                .absent(0)
-                .halfDay(0)
-                .total(0)
-                .effectivePresent(BigDecimal.ZERO.setScale(1, RoundingMode.HALF_UP))
-                .userFullName(userFullName)
-                .build();
+        return toMonthlyReportResponse(AttendanceTotals.empty(), userFullName, normalizedMonth);
     }
 
     private YearMonth resolveReportMonth(String month) {
@@ -395,5 +446,21 @@ public class AttendanceService {
                 .workedHours(entity.getWorkedHours())
                 .status(entity.getStatus())
                 .build();
+    }
+
+    private record AttendanceTotals(long present, long absent, long halfDay, long total) {
+
+        private static AttendanceTotals empty() {
+            return new AttendanceTotals(0, 0, 0, 0);
+        }
+
+        private AttendanceTotals add(AttendanceTotals other) {
+            return new AttendanceTotals(
+                    present + other.present,
+                    absent + other.absent,
+                    halfDay + other.halfDay,
+                    total + other.total
+            );
+        }
     }
 }
