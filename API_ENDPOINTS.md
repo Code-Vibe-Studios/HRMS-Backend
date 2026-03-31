@@ -290,30 +290,43 @@ Response:
 }
 ```
 
-### `GET /attendance/report` (EMPLOYEE, HR)
+### `GET /attendance/report` (EMPLOYEE, HR, ADMIN)
 
 Role behavior:
-- EMPLOYEE: own attendance report only.
-- HR: own attendance report only.
-- ADMIN: no attendance analytics access.
+- EMPLOYEE: always gets own monthly report, even if `userId` is provided.
+- HR: can get own report, a specific tenant user's report, or a tenant-wide monthly aggregate.
+- ADMIN: can get a specific tenant user's report, or a tenant-wide monthly aggregate.
 
 Query params:
-- `from=YYYY-MM-DD` (optional)
-- `to=YYYY-MM-DD` (optional)
-- If either `from` or `to` is missing, both default to current date.
+- `month=YYYY-MM` (required)
+- `userId=ACME-0007` (optional)
 
-Sample request:
+Notes:
+- The response prefers `attendance_summary` when imported monthly summary rows exist.
+- If summary rows are missing, the API falls back to aggregating the raw `attendance` rows for that month.
+- In raw-row fallback mode, `absent` remains `0` because absences are not stored in the `attendance` table.
+
+Sample requests:
 ```http
-GET /attendance/report?from=2026-03-01&to=2026-03-23
+GET /attendance/report?month=2026-03
+Authorization: Bearer <jwt>
+```
+
+```http
+GET /attendance/report?month=2026-03&userId=ACME-0007
 Authorization: Bearer <jwt>
 ```
 
 Response:
 ```json
 {
+  "month": "2026-03",
   "present": 12,
   "halfDay": 3,
-  "absent": 8
+  "absent": 0,
+  "total": 15,
+  "effectivePresent": 13.5,
+  "userFullName": "Employee Name"
 }
 ```
 

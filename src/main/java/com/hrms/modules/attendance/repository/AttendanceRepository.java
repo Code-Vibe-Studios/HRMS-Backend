@@ -61,6 +61,19 @@ public interface AttendanceRepository extends JpaRepository<AttendanceEntity, UU
     @Query("""
             select a.status as status, count(a) as count
             from AttendanceEntity a
+            where a.userId in :userIds
+              and a.date between :fromDate and :toDate
+            group by a.status
+            """)
+    List<AttendanceStatusCountProjection> countByStatusBetweenDatesForUsers(
+            @Param("userIds") Collection<String> userIds,
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate
+    );
+
+    @Query("""
+            select a.status as status, count(a) as count
+            from AttendanceEntity a
             where a.date between :fromDate and :toDate
             group by a.status
             """)
