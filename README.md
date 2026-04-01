@@ -81,6 +81,17 @@ CREATE DATABASE defaultdb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 mvn spring-boot:run
 ```
 
+For local auto-restart on code/resource changes, use the local profile:
+
+```bash
+SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
+```
+
+Notes:
+- This is local-only. Base config keeps DevTools restart disabled.
+- Resource changes restart immediately.
+- Java code changes require recompilation by your IDE/build tool before restart picks them up.
+
 At startup, SUPER_ADMIN is auto-created if not present.
 
 ## API Groups

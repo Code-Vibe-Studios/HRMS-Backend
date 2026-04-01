@@ -158,6 +158,7 @@ public class ImportBatchService {
                 .toList();
 
         return new ImportBatchStatusResponse(
+                batch.getStatus() != ImportBatchStatus.FAILED,
                 batch.getId(),
                 batch.getFileName(),
                 batch.getStatus(),

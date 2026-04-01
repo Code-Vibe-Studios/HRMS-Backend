@@ -1,4 +1,7 @@
 spring:
+  devtools:
+    restart:
+      enabled: false
   jackson:
     time-zone: UTC
     serialization:
@@ -8,6 +11,17 @@ spring:
     username: avnadmin
     password: AVNS_B8iQ57YngjkW6kbsTld
     driver-class-name: com.mysql.cj.jdbc.Driver
+  mail:
+    host: smtpout.secureserver.net
+    port: 465
+    username: info@codevibestudios.com
+    password: Mnshpv1@9972174565
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
   jpa:
     open-in-view: false
     hibernate:
@@ -30,6 +44,8 @@ app:
   jwt:
     secret: change-me-to-a-secure-32-plus-character-secret-key
     expiration-millis: 86400000
+  portal:
+    login-url: ${APP_LOGIN_URL:http://localhost:3000/login}
   super-admin:
     email: codevibestudios@gmail.com
     password: password

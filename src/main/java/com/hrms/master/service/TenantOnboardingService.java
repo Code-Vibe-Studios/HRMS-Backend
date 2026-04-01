@@ -86,6 +86,7 @@ public class TenantOnboardingService {
                     .designation(request.adminDesignation())
                     .joiningDate(LocalDate.now())
                     .isFirstLogin(true)
+                    .mustChangePassword(true)
                     .build());
 
             return TenantResponse.builder()

@@ -80,7 +80,7 @@ public class BulkImportPipelineService {
                 return importBatchService.getStatus(tenantId, batch.getId());
             }
 
-            ValidatedBulkImportFile validatedFile = bulkImportValidationService.validate(tempFile);
+            ValidatedBulkImportFile validatedFile = bulkImportValidationService.validate(tempFile, tenantId);
             List<ImportValidationIssue> issues = new ArrayList<>(validatedFile.issues());
 
             UUID leaveTypeId = null;
@@ -104,6 +104,7 @@ public class BulkImportPipelineService {
             ImportedUserUpsertResult userUpsertResult = bulkImportUserUpsertService.upsertUsers(
                     tenantId,
                     actor.databaseName(),
+                    actor.role(),
                     validatedFile.userRecordsByEmail()
             );
             importBatchService.recordUserStage(batch.getId(), userUpsertResult.createdCount(), userUpsertResult.reusedCount());
