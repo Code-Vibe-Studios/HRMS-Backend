@@ -2,17 +2,14 @@ package com.hrms.modules.profile.service;
 
 import com.hrms.auth.security.AuthenticatedUser;
 import com.hrms.auth.security.SecurityUtils;
-import com.hrms.common.exception.ApiException;
+import com.hrms.auth.service.PasswordChangeService;
 import com.hrms.common.exception.ResourceNotFoundException;
-import com.hrms.common.validation.PasswordPolicyValidator;
 import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.UserRepository;
 import com.hrms.modules.profile.dto.ChangePasswordRequest;
 import com.hrms.modules.profile.dto.PasswordChangeResponse;
 import com.hrms.modules.user.dto.UserResponse;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ProfileService {
 
     private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
+    private final PasswordChangeService passwordChangeService;
 
     @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
     public UserResponse getProfile() {
@@ -46,25 +43,7 @@ public class ProfileService {
     @Transactional(transactionManager = "masterTransactionManager")
     public PasswordChangeResponse changePassword(ChangePasswordRequest request) {
         AuthenticatedUser actor = SecurityUtils.currentUser();
-
-        UserEntity user = userRepository.findActiveById(actor.userId())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-
-        if (!passwordEncoder.matches(request.oldPassword(), user.getPassword())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Old password is incorrect");
-        }
-
-        if (request.oldPassword().equals(request.newPassword())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "New password must be different from old password");
-        }
-
-        PasswordPolicyValidator.validateStrongPassword(request.newPassword());
-
-        user.setPassword(passwordEncoder.encode(request.newPassword()));
-        user.setMustChangePassword(false);
-        user.setFirstLogin(false);
-        userRepository.save(user);
-
+        passwordChangeService.changePassword(actor.userId(), request.oldPassword(), request.newPassword());
         return new PasswordChangeResponse("Password updated successfully");
     }
 }

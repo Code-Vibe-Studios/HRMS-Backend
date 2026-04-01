@@ -1,6 +1,7 @@
 package com.hrms.auth.service;
 
 import com.hrms.auth.dto.AuthResponse;
+import com.hrms.auth.dto.ChangePasswordRequest;
 import com.hrms.auth.dto.LoginRequest;
 import com.hrms.auth.dto.ResetPasswordRequest;
 import com.hrms.auth.dto.ResetPasswordResponse;
@@ -10,7 +11,6 @@ import com.hrms.auth.security.SecurityUtils;
 import com.hrms.common.enums.Role;
 import com.hrms.common.exception.ApiException;
 import com.hrms.common.exception.ResourceNotFoundException;
-import com.hrms.common.validation.PasswordPolicyValidator;
 import com.hrms.master.entity.TenantEntity;
 import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.TenantRepository;
@@ -34,6 +34,7 @@ public class AuthService {
     private final TenantRepository tenantRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
+    private final PasswordChangeService passwordChangeService;
     private final Map<UUID, String> tenantDatabaseCache = new ConcurrentHashMap<>();
 
     @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
@@ -73,36 +74,31 @@ public class AuthService {
     @Transactional(transactionManager = "masterTransactionManager")
     public ResetPasswordResponse resetPassword(ResetPasswordRequest request) {
         AuthenticatedUser actor = SecurityUtils.currentUser();
-
-        UserEntity user = userRepository.findActiveById(actor.userId())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-
-        PasswordPolicyValidator.validateStrongPassword(request.newPassword());
-        if (passwordEncoder.matches(request.newPassword(), user.getPassword())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "New password must be different from current password");
-        }
-
-        user.setPassword(passwordEncoder.encode(request.newPassword()));
-        user.setMustChangePassword(false);
-        user.setFirstLogin(false);
-        userRepository.save(user);
-
+        passwordChangeService.resetPasswordWithoutOldPassword(actor.userId(), request.newPassword());
         return new ResetPasswordResponse("Password reset successfully");
+    }
+
+    @Transactional(transactionManager = "masterTransactionManager")
+    public ResetPasswordResponse changePassword(ChangePasswordRequest request) {
+        AuthenticatedUser actor = SecurityUtils.currentUser();
+        passwordChangeService.changePassword(actor.userId(), request.oldPassword(), request.newPassword());
+        return new ResetPasswordResponse("Password changed successfully");
     }
 
     private UserEntity resolveUserForLogin(LoginRequest request) {
         String tenantCode = normalizeTenantCode(request.tenantCode());
+        String normalizedEmail = normalizeEmail(request.email());
 
         if (tenantCode != null) {
             TenantEntity tenant = tenantRepository.findByTenantCode(tenantCode)
                     .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Invalid tenantCode"));
 
-            return userRepository.findByEmailAndTenantId(request.email(), tenant.getId())
+            return userRepository.findByEmailAndTenantId(normalizedEmail, tenant.getId())
                     .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
         }
 
         // SUPER_ADMIN is the only principal allowed to authenticate without tenantCode.
-        return userRepository.findByEmailAndTenantIdIsNull(request.email())
+        return userRepository.findByEmailAndTenantIdIsNull(normalizedEmail)
                 .filter(user -> user.getRole() == Role.SUPER_ADMIN)
                 .orElseThrow(() -> new ApiException(
                         HttpStatus.UNAUTHORIZED,
@@ -133,5 +129,12 @@ public class AuthService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Invalid tenantCode");
         }
         return normalized;
+    }
+
+    private String normalizeEmail(String email) {
+        if (email == null || email.isBlank()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "email is required");
+        }
+        return email.trim().toLowerCase(Locale.ROOT);
     }
 }

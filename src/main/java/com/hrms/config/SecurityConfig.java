@@ -1,5 +1,6 @@
 package com.hrms.config;
 
+import com.hrms.auth.security.FirstLoginEnforcementFilter;
 import com.hrms.auth.security.JwtAuthenticationFilter;
 import com.hrms.tenant.TenantFilter;
 import jakarta.servlet.DispatcherType;
@@ -23,6 +24,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final FirstLoginEnforcementFilter firstLoginEnforcementFilter;
     private final TenantFilter tenantFilter;
 
     @Bean
@@ -37,7 +39,8 @@ public class SecurityConfig {
                         .requestMatchers("/auth/login").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterAfter(tenantFilter, JwtAuthenticationFilter.class);
+                .addFilterAfter(firstLoginEnforcementFilter, JwtAuthenticationFilter.class)
+                .addFilterAfter(tenantFilter, FirstLoginEnforcementFilter.class);
 
         return httpSecurity.build();
     }

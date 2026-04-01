@@ -1,6 +1,7 @@
 package com.hrms.auth.controller;
 
 import com.hrms.auth.dto.AuthResponse;
+import com.hrms.auth.dto.ChangePasswordRequest;
 import com.hrms.auth.dto.LoginRequest;
 import com.hrms.auth.dto.ResetPasswordRequest;
 import com.hrms.auth.dto.ResetPasswordResponse;
@@ -30,5 +31,11 @@ public class AuthController {
     @PreAuthorize("isAuthenticated()")
     public ResponseEntity<ResetPasswordResponse> resetPassword(@Valid @RequestBody ResetPasswordRequest request) {
         return ResponseEntity.ok(authService.resetPassword(request));
+    }
+
+    @PostMapping("/change-password")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ResetPasswordResponse> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        return ResponseEntity.ok(authService.changePassword(request));
     }
 }

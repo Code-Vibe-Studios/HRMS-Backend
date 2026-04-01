@@ -1,5 +1,7 @@
 package com.hrms.modules.imports.service;
 
+import com.hrms.master.entity.UserEntity;
+import com.hrms.master.repository.UserRepository;
 import com.hrms.modules.imports.model.BulkImportRow;
 import com.hrms.modules.imports.model.ImportValidationIssue;
 import com.hrms.modules.imports.model.UserImportRecord;
@@ -14,15 +16,19 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class BulkImportValidationService {
 
+    private static final int MAX_UNIQUE_USERS = 100;
+
     private final BulkImportExcelParser bulkImportExcelParser;
     private final BulkImportRowMapper bulkImportRowMapper;
+    private final UserRepository userRepository;
 
-    public ValidatedBulkImportFile validate(Path filePath) {
+    public ValidatedBulkImportFile validate(Path filePath, UUID tenantId) {
         Map<String, UserImportRecord> userRecordsByEmail = new LinkedHashMap<>();
         Map<String, Map<LocalDate, List<Integer>>> rowNumbersByEmailAndMonth = new LinkedHashMap<>();
         List<ImportValidationIssue> issues = new ArrayList<>();
@@ -50,12 +56,59 @@ public class BulkImportValidationService {
             issues.add(new ImportValidationIssue(null, "The import file does not contain any data rows"));
         }
 
+        if (userRecordsByEmail.size() > MAX_UNIQUE_USERS) {
+            issues.add(new ImportValidationIssue(null, "Bulk upload supports a maximum of 100 users per file"));
+        }
+
+        validateAgainstExistingUsers(tenantId, userRecordsByEmail, rowNumbersByEmailAndMonth, issues);
+
         return new ValidatedBulkImportFile(
                 totalRows[0],
                 userRecordsByEmail,
                 rowNumbersByEmailAndMonth,
                 List.copyOf(issues)
         );
+    }
+
+    private void validateAgainstExistingUsers(
+            UUID tenantId,
+            Map<String, UserImportRecord> userRecordsByEmail,
+            Map<String, Map<LocalDate, List<Integer>>> rowNumbersByEmailAndMonth,
+            List<ImportValidationIssue> issues
+    ) {
+        if (tenantId == null || userRecordsByEmail.isEmpty()) {
+            return;
+        }
+
+        Map<String, UserEntity> existingUsersByEmail = userRepository.findAllByTenantIdAndEmailIn(tenantId, userRecordsByEmail.keySet())
+                .stream()
+                .collect(LinkedHashMap::new, (map, user) -> map.put(user.getEmail().toLowerCase(), user), Map::putAll);
+
+        for (Map.Entry<String, UserImportRecord> entry : userRecordsByEmail.entrySet()) {
+            UserEntity existingUser = existingUsersByEmail.get(entry.getKey());
+            if (existingUser == null) {
+                continue;
+            }
+
+            UserImportRecord importedUser = entry.getValue();
+            boolean conflictingDetails = !existingUser.getFullName().trim().equals(importedUser.fullName().trim())
+                    || !existingUser.getDesignation().trim().equals(importedUser.designation().trim())
+                    || !existingUser.getJoiningDate().equals(importedUser.joiningDate())
+                    || existingUser.getRole() != importedUser.role();
+
+            if (!conflictingDetails) {
+                continue;
+            }
+
+            rowNumbersByEmailAndMonth.getOrDefault(entry.getKey(), Map.of())
+                    .values()
+                    .stream()
+                    .flatMap(List::stream)
+                    .forEach(rowNumber -> issues.add(new ImportValidationIssue(
+                            rowNumber,
+                            "Existing user details do not match imported data for email " + entry.getKey()
+                    )));
+        }
     }
 
     private void mergeUserRecord(
