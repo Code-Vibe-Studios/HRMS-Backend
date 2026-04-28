@@ -10,11 +10,11 @@ import com.hrms.auth.security.JwtService;
 import com.hrms.auth.security.SecurityUtils;
 import com.hrms.common.enums.Role;
 import com.hrms.common.exception.ApiException;
-import com.hrms.common.exception.ResourceNotFoundException;
 import com.hrms.master.entity.TenantEntity;
 import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.TenantRepository;
 import com.hrms.master.repository.UserRepository;
+import com.hrms.tenant.TenantStatusGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -35,6 +35,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final PasswordChangeService passwordChangeService;
+    private final TenantStatusGuard tenantStatusGuard;
     private final Map<UUID, String> tenantDatabaseCache = new ConcurrentHashMap<>();
 
     @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
@@ -92,6 +93,7 @@ public class AuthService {
         if (tenantCode != null) {
             TenantEntity tenant = tenantRepository.findByTenantCode(tenantCode)
                     .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "Invalid tenantCode"));
+            tenantStatusGuard.requireActiveTenant(tenant);
 
             return userRepository.findByEmailAndTenantId(normalizedEmail, tenant.getId())
                     .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Invalid credentials"));
@@ -115,9 +117,12 @@ public class AuthService {
     }
 
     private String resolveDatabaseNameByTenantId(UUID tenantId) {
-        TenantEntity tenant = tenantRepository.findById(tenantId)
-                .orElseThrow(() -> new ResourceNotFoundException("Tenant not found for user"));
+        TenantEntity tenant = tenantStatusGuard.requireActiveTenant(tenantId);
         return tenant.getDatabaseName();
+    }
+
+    public void evictTenantDatabaseCache(UUID tenantId) {
+        tenantDatabaseCache.remove(tenantId);
     }
 
     private String normalizeTenantCode(String tenantCode) {

@@ -141,6 +141,41 @@ public interface UserRepository extends JpaRepository<UserEntity, String> {
     )
     Page<UserEntity> findAllByTenantId(@Param("tenantId") UUID tenantId, Pageable pageable);
 
+    @Query(
+            value = """
+                    select u from UserEntity u
+                    where u.tenantId = :tenantId
+                      and (:role is null or u.role = :role)
+                      and (:deleted is null or u.isDeleted = :deleted)
+                      and (
+                            :search is null
+                            or lower(u.fullName) like :search
+                            or lower(u.email) like :search
+                            or lower(u.id) like :search
+                      )
+                    order by u.createdAt desc
+                    """,
+            countQuery = """
+                    select count(u) from UserEntity u
+                    where u.tenantId = :tenantId
+                      and (:role is null or u.role = :role)
+                      and (:deleted is null or u.isDeleted = :deleted)
+                      and (
+                            :search is null
+                            or lower(u.fullName) like :search
+                            or lower(u.email) like :search
+                            or lower(u.id) like :search
+                      )
+                    """
+    )
+    Page<UserEntity> findTenantUsers(
+            @Param("tenantId") UUID tenantId,
+            @Param("search") String search,
+            @Param("role") Role role,
+            @Param("deleted") Boolean deleted,
+            Pageable pageable
+    );
+
     @Query("""
             select u from UserEntity u
             where u.tenantId = :tenantId

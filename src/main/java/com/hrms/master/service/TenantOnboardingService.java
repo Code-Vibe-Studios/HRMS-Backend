@@ -94,7 +94,11 @@ public class TenantOnboardingService {
                     .name(tenant.getName())
                     .tenantCode(tenant.getTenantCode())
                     .databaseName(tenant.getDatabaseName())
+                    .status(tenant.getStatus())
                     .createdAt(tenant.getCreatedAt())
+                    .updatedAt(tenant.getUpdatedAt())
+                    .deactivatedAt(tenant.getDeactivatedAt())
+                    .deletedAt(tenant.getDeletedAt())
                     .adminUserId(adminUser.getId())
                     .adminEmail(adminUser.getEmail())
                     .build();

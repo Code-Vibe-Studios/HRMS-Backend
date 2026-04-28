@@ -13,6 +13,7 @@ This document describes the current endpoint contracts in the codebase (Phase 1 
 - Tenant context not required: `/auth/**`, `/tenants/**`, `/profile/**`, `/super-admin/**`
 - Tenant context required: all other endpoints
 - `SUPER_ADMIN` can access only `/auth/**`, `/tenants/**`, `/profile/**`, `/super-admin/**`
+- Tenant users can authenticate and call secured APIs only while their tenant status is `ACTIVE`.
 
 ## Common Error Format
 
@@ -92,11 +93,29 @@ Success (201):
   "name": "Acme Corp",
   "tenantCode": "ACME",
   "databaseName": "tenant_5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
+  "status": "ACTIVE",
   "createdAt": "2026-03-23T12:00:00Z",
+  "updatedAt": "2026-03-23T12:00:00Z",
+  "deactivatedAt": null,
+  "deletedAt": null,
   "adminUserId": "ACME-0001",
   "adminEmail": "owner@acme.com"
 }
 ```
+
+### Tenant lifecycle (SUPER_ADMIN)
+
+- `PATCH /super-admin/tenants/{tenantId}/deactivate`
+- `PATCH /api/super-admin/tenants/{tenantId}/deactivate`
+- `PATCH /super-admin/tenants/{tenantId}/activate`
+- `PATCH /api/super-admin/tenants/{tenantId}/activate`
+- `DELETE /super-admin/tenants/{tenantId}`
+- `DELETE /api/super-admin/tenants/{tenantId}`
+
+Notes:
+- Deactivate sets tenant status to `INACTIVE` and records `deactivatedAt`.
+- Activate sets tenant status to `ACTIVE`.
+- Delete is a soft delete only: it sets status to `DELETED` and records `deletedAt`.
 
 ## 3) User Management
 
@@ -414,7 +433,7 @@ Role-specific response:
 ### `GET /super-admin/tenants` (SUPER_ADMIN)
 
 Returns per-tenant:
-- `tenantId`, `tenantName`, `tenantCode`
+- `tenantId`, `tenantName`, `tenantCode`, `status`
 - `totalUsers`, `adminCount`, `hrCount`, `employeeCount`
 
 ### `GET /super-admin/stats` (SUPER_ADMIN)
@@ -422,6 +441,25 @@ Returns per-tenant:
 Returns:
 - `totalTenants`, `totalUsers`, `avgUsersPerTenant`
 
-### `GET /super-admin/tenants/{tenantId}/users?page=0&size=20` (SUPER_ADMIN)
+### `GET /super-admin/tenants/{tenantId}/users?page=0&size=10&search=abc&role=ADMIN&status=ACTIVE` (SUPER_ADMIN)
 
-Returns paginated tenant users from master DB.
+Also available under `/api/super-admin/tenants/{tenantId}/users`.
+
+Returns:
+```json
+{
+  "content": [
+    {
+      "id": "ACME-0001",
+      "name": "John Doe",
+      "email": "john@example.com",
+      "role": "EMPLOYEE",
+      "status": "ACTIVE",
+      "employeeId": "ACME-0001"
+    }
+  ],
+  "totalElements": 100,
+  "totalPages": 10,
+  "currentPage": 0
+}
+```

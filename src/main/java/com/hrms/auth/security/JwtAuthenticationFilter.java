@@ -1,7 +1,11 @@
 package com.hrms.auth.security;
 
 import com.hrms.common.enums.Role;
+import com.hrms.common.exception.ApiException;
+import com.hrms.common.exception.UnauthorizedException;
+import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.UserRepository;
+import com.hrms.tenant.TenantStatusGuard;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,6 +29,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
     private final UserRepository userRepository;
+    private final TenantStatusGuard tenantStatusGuard;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
@@ -41,7 +46,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         try {
             AuthenticatedUser authenticatedUser = jwtService.parseToken(token);
             validateTenantClaims(authenticatedUser);
-            validateActiveUser(authenticatedUser);
+            validateActiveUserAndTenant(authenticatedUser);
 
             if (SecurityContextHolder.getContext().getAuthentication() == null) {
                 UsernamePasswordAuthenticationToken authenticationToken =
@@ -54,16 +59,35 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
 
             filterChain.doFilter(request, response);
+        } catch (ApiException exception) {
+            SecurityContextHolder.clearContext();
+            response.sendError(exception.getStatus().value(), exception.getMessage());
         } catch (Exception exception) {
             SecurityContextHolder.clearContext();
             response.sendError(HttpStatus.UNAUTHORIZED.value(), "Invalid or expired JWT token");
         }
     }
 
-    private void validateActiveUser(AuthenticatedUser authenticatedUser) {
-        if (!userRepository.existsByIdAndIsDeletedFalse(authenticatedUser.userId())) {
-            throw new IllegalArgumentException("Deleted or unknown user");
+    private void validateActiveUserAndTenant(AuthenticatedUser authenticatedUser) {
+        UserEntity user = userRepository.findActiveById(authenticatedUser.userId())
+                .orElseThrow(() -> new UnauthorizedException("Deleted or unknown user"));
+
+        if (user.getRole() != authenticatedUser.role()) {
+            throw new UnauthorizedException("Invalid user claims");
         }
+
+        if (authenticatedUser.role() == Role.SUPER_ADMIN) {
+            if (user.getTenantId() != null) {
+                throw new UnauthorizedException("Invalid user claims");
+            }
+            return;
+        }
+
+        if (user.getTenantId() == null || !user.getTenantId().equals(authenticatedUser.tenantId())) {
+            throw new UnauthorizedException("Tenant context mismatch");
+        }
+
+        tenantStatusGuard.requireActiveTenant(authenticatedUser);
     }
 
     private void validateTenantClaims(AuthenticatedUser authenticatedUser) {
