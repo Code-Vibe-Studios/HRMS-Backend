@@ -43,7 +43,8 @@ public class TenantFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return extractPath(request).startsWith("/error");
+        String path = extractPath(request);
+        return path.startsWith("/error") || path.startsWith("/uploads/tenant-logos/");
     }
 
     private AuthenticatedUser extractCurrentUser() {

@@ -98,4 +98,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
     }
+
+    @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        return extractPath(request).startsWith("/uploads/tenant-logos/");
+    }
+
+    private String extractPath(HttpServletRequest request) {
+        String servletPath = request.getServletPath();
+        return servletPath != null && !servletPath.isBlank() ? servletPath : request.getRequestURI();
+    }
 }
