@@ -103,15 +103,16 @@ public class TenantLifecycleService {
     }
 
     private TenantResponse toResponse(TenantEntity tenant) {
+        String tenantLogoUrl = tenantLogoStorageService.toPublicLogoUrl(tenant.getTenantLogoUrl());
         return TenantResponse.builder()
                 .id(tenant.getId())
                 .name(tenant.getName())
                 .tenantCode(tenant.getTenantCode())
                 .databaseName(tenant.getDatabaseName())
                 .status(tenant.getStatus())
-                .tenantLogoUrl(tenant.getTenantLogoUrl())
-                .logoUrl(tenant.getTenantLogoUrl())
-                .companyLogoUrl(tenant.getTenantLogoUrl())
+                .tenantLogoUrl(tenantLogoUrl)
+                .logoUrl(tenantLogoUrl)
+                .companyLogoUrl(tenantLogoUrl)
                 .createdAt(tenant.getCreatedAt())
                 .updatedAt(tenant.getUpdatedAt())
                 .deactivatedAt(tenant.getDeactivatedAt())

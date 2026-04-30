@@ -31,6 +31,8 @@ This document describes the current endpoint contracts in the codebase (Phase 1 
 
 ### `POST /auth/login`
 
+Also available under `/api/auth/login`.
+
 Request:
 ```json
 {
@@ -52,7 +54,11 @@ Success (200):
   "email": "owner@acme.com",
   "role": "ADMIN",
   "tenantId": "5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
+  "tenantCode": "ACME",
   "databaseName": "tenant_5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
+  "tenantLogoUrl": "/uploads/tenant-logos/5bc319cb-fc3d-4bd8-b790-2d717f9425dc-logo.png",
+  "logoUrl": "/uploads/tenant-logos/5bc319cb-fc3d-4bd8-b790-2d717f9425dc-logo.png",
+  "companyLogoUrl": "/uploads/tenant-logos/5bc319cb-fc3d-4bd8-b790-2d717f9425dc-logo.png",
   "isFirstLogin": true,
   "mustChangePassword": false
 }
@@ -75,7 +81,10 @@ Notes:
 
 ### `POST /tenants` (SUPER_ADMIN)
 
-Request:
+Also available under `/api/tenants`.
+Supports both `application/json` and `multipart/form-data`.
+
+JSON request:
 ```json
 {
   "name": "Acme Corp",
@@ -86,6 +95,20 @@ Request:
 }
 ```
 
+Multipart fields:
+- `name`
+- `tenantCode`
+- `adminEmail`
+- `adminPassword`
+- `adminDesignation`
+- `logo` optional file
+
+Logo rules:
+- Allowed types: `image/png`, `image/jpeg`, `image/webp`, `image/svg+xml`
+- Max size: 2MB
+- Logo URLs are relative by default, e.g. `/uploads/tenant-logos/example.png`.
+- Set `APP_PUBLIC_BASE_URL=https://api.hrms.codevibestudios.com` to return absolute logo URLs.
+
 Success (201):
 ```json
 {
@@ -94,6 +117,9 @@ Success (201):
   "tenantCode": "ACME",
   "databaseName": "tenant_5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
   "status": "ACTIVE",
+  "tenantLogoUrl": "/uploads/tenant-logos/5bc319cb-fc3d-4bd8-b790-2d717f9425dc-logo.png",
+  "logoUrl": "/uploads/tenant-logos/5bc319cb-fc3d-4bd8-b790-2d717f9425dc-logo.png",
+  "companyLogoUrl": "/uploads/tenant-logos/5bc319cb-fc3d-4bd8-b790-2d717f9425dc-logo.png",
   "createdAt": "2026-03-23T12:00:00Z",
   "updatedAt": "2026-03-23T12:00:00Z",
   "deactivatedAt": null,
@@ -111,11 +137,14 @@ Success (201):
 - `PATCH /api/super-admin/tenants/{tenantId}/activate`
 - `DELETE /super-admin/tenants/{tenantId}`
 - `DELETE /api/super-admin/tenants/{tenantId}`
+- `PATCH /super-admin/tenants/{tenantId}/logo`
+- `PATCH /api/super-admin/tenants/{tenantId}/logo`
 
 Notes:
 - Deactivate sets tenant status to `INACTIVE` and records `deactivatedAt`.
 - Activate sets tenant status to `ACTIVE`.
 - Delete is a soft delete only: it sets status to `DELETED` and records `deletedAt`.
+- Logo update accepts `multipart/form-data` with required `logo` file and uses the same logo validation rules as onboarding.
 
 ## 3) User Management
 
@@ -433,7 +462,7 @@ Role-specific response:
 ### `GET /super-admin/tenants` (SUPER_ADMIN)
 
 Returns per-tenant:
-- `tenantId`, `tenantName`, `tenantCode`, `status`
+- `tenantId`, `tenantName`, `tenantCode`, `status`, `tenantLogoUrl`, `logoUrl`, `companyLogoUrl`
 - `totalUsers`, `adminCount`, `hrCount`, `employeeCount`
 
 ### `GET /super-admin/stats` (SUPER_ADMIN)
@@ -444,6 +473,7 @@ Returns:
 ### `GET /super-admin/tenants/{tenantId}/users?page=0&size=10&search=abc&role=ADMIN&status=ACTIVE` (SUPER_ADMIN)
 
 Also available under `/api/super-admin/tenants/{tenantId}/users`.
+Omit `status` to include both active and inactive users.
 
 Returns:
 ```json
@@ -460,6 +490,100 @@ Returns:
   ],
   "totalElements": 100,
   "totalPages": 10,
-  "currentPage": 0
+  "currentPage": 0,
+  "size": 10
+}
+```
+
+### `GET /super-admin/tenants/{tenantId}/users/{userId}` (SUPER_ADMIN)
+
+Also available under `/api/super-admin/tenants/{tenantId}/users/{userId}`.
+
+Rules:
+- Validates that `userId` belongs to `tenantId`.
+- Does not require tenant context on the SUPER_ADMIN JWT.
+
+Response:
+```json
+{
+  "id": "ACME-0001",
+  "employeeId": "ACME-0001",
+  "name": "John Doe",
+  "fullName": "John Doe",
+  "email": "john@example.com",
+  "role": "EMPLOYEE",
+  "status": "ACTIVE",
+  "tenantId": "5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
+  "designation": "Software Engineer",
+  "joiningDate": "2026-03-01",
+  "isFirstLogin": false,
+  "createdAt": "2026-03-23T12:00:00Z"
+}
+```
+
+### `PATCH /super-admin/tenants/{tenantId}/users/{userId}/status` (SUPER_ADMIN)
+
+Also available under `/api/super-admin/tenants/{tenantId}/users/{userId}/status`.
+
+Request:
+```json
+{
+  "status": "INACTIVE"
+}
+```
+
+### `PATCH /super-admin/tenants/{tenantId}/users/{userId}/reset-password` (SUPER_ADMIN)
+
+Also available under `/api/super-admin/tenants/{tenantId}/users/{userId}/reset-password`.
+
+Use this after reactivating a deleted user when they no longer know their old password.
+
+Rules:
+- Validates that `userId` belongs to `tenantId`.
+- Generates a temporary password.
+- Sets `mustChangePassword = true` and enforces password change on next login.
+
+Response:
+```json
+{
+  "message": "Temporary password generated successfully",
+  "temporaryPassword": "N4@Example!",
+  "user": {
+    "id": "CSHR-0007",
+    "name": "Mounish",
+    "email": "mounish@gmail.com",
+    "role": "EMPLOYEE",
+    "status": "ACTIVE",
+    "employeeId": "CSHR-0007",
+    "fullName": "Mounish",
+    "tenantId": "a2dcf6be-9237-43c8-b7e9-80db5c1c40d5",
+    "designation": "Software Engineer",
+    "joiningDate": "2026-03-01",
+    "isFirstLogin": true,
+    "createdAt": "2026-03-23T12:00:00Z"
+  }
+}
+```
+
+Rules:
+- `status` must be `ACTIVE` or `INACTIVE`.
+- Validates that `userId` belongs to `tenantId`.
+- Does not physically delete users; `INACTIVE` maps to soft-delete state.
+
+Response:
+```json
+{
+  "id": "ACME-0001",
+  "name": "John Doe",
+  "email": "john@example.com",
+  "role": "EMPLOYEE",
+  "status": "INACTIVE",
+  "employeeId": "ACME-0001",
+  "fullName": "John Doe",
+  "tenantId": "5bc319cb-fc3d-4bd8-b790-2d717f9425dc",
+  "designation": "Software Engineer",
+  "joiningDate": "2026-03-01",
+  "isFirstLogin": false,
+  "createdAt": "2026-03-23T12:00:00Z"
 }
 ```

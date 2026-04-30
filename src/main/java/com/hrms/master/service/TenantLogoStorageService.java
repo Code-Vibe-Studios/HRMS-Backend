@@ -18,6 +18,7 @@ import java.util.UUID;
 @Service
 public class TenantLogoStorageService {
 
+    private static final String LOGO_URL_PATH_PREFIX = "/uploads/tenant-logos/";
     private static final long MAX_LOGO_SIZE_BYTES = 2L * 1024L * 1024L;
     private static final Set<String> ALLOWED_CONTENT_TYPES = Set.of(
             "image/png",
@@ -37,7 +38,7 @@ public class TenantLogoStorageService {
 
     public TenantLogoStorageService(
             @Value("${app.uploads.tenant-logo-dir:uploads/tenant-logos}") String uploadDirectory,
-            @Value("${app.public-base-url:http://localhost:8081}") String publicBaseUrl
+            @Value("${app.public-base-url:}") String publicBaseUrl
     ) {
         this.uploadDirectory = Path.of(uploadDirectory).toAbsolutePath().normalize();
         this.publicBaseUrl = trimTrailingSlash(publicBaseUrl);
@@ -64,7 +65,22 @@ public class TenantLogoStorageService {
             throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to store tenant logo");
         }
 
-        return publicBaseUrl + "/uploads/tenant-logos/" + fileName;
+        return LOGO_URL_PATH_PREFIX + fileName;
+    }
+
+    public String toPublicLogoUrl(String logoUrl) {
+        if (logoUrl == null || logoUrl.isBlank()) {
+            return null;
+        }
+
+        String logoPath = extractLogoPath(logoUrl);
+        if (!logoPath.startsWith(LOGO_URL_PATH_PREFIX)) {
+            return logoPath;
+        }
+        if (publicBaseUrl.isBlank()) {
+            return logoPath;
+        }
+        return publicBaseUrl + logoPath;
     }
 
     public void validateLogo(MultipartFile logo) {
@@ -87,12 +103,12 @@ public class TenantLogoStorageService {
             return;
         }
 
-        String prefix = publicBaseUrl + "/uploads/tenant-logos/";
-        if (!logoUrl.startsWith(prefix)) {
+        String logoPath = extractLogoPath(logoUrl);
+        if (!logoPath.startsWith(LOGO_URL_PATH_PREFIX)) {
             return;
         }
 
-        String fileName = logoUrl.substring(prefix.length());
+        String fileName = logoPath.substring(LOGO_URL_PATH_PREFIX.length());
         Path target = uploadDirectory.resolve(fileName).normalize();
         if (!target.startsWith(uploadDirectory)) {
             return;
@@ -107,6 +123,14 @@ public class TenantLogoStorageService {
 
     private String normalizeContentType(String contentType) {
         return contentType == null ? "" : contentType.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String extractLogoPath(String logoUrl) {
+        int markerIndex = logoUrl.indexOf(LOGO_URL_PATH_PREFIX);
+        if (markerIndex < 0) {
+            return logoUrl;
+        }
+        return logoUrl.substring(markerIndex);
     }
 
     private String trimTrailingSlash(String value) {

@@ -14,6 +14,7 @@ import com.hrms.master.entity.TenantEntity;
 import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.TenantRepository;
 import com.hrms.master.repository.UserRepository;
+import com.hrms.master.service.TenantLogoStorageService;
 import com.hrms.tenant.TenantStatusGuard;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -36,6 +37,7 @@ public class AuthService {
     private final JwtService jwtService;
     private final PasswordChangeService passwordChangeService;
     private final TenantStatusGuard tenantStatusGuard;
+    private final TenantLogoStorageService tenantLogoStorageService;
     private final Map<UUID, String> tenantDatabaseCache = new ConcurrentHashMap<>();
 
     @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
@@ -60,7 +62,7 @@ public class AuthService {
 
         String token = jwtService.generateToken(authenticatedUser);
 
-        String tenantLogoUrl = tenant != null ? tenant.getTenantLogoUrl() : null;
+        String tenantLogoUrl = tenant != null ? tenantLogoStorageService.toPublicLogoUrl(tenant.getTenantLogoUrl()) : null;
 
         return new AuthResponse(
                 token,
