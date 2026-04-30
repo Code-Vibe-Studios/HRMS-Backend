@@ -21,6 +21,7 @@ import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Getter
@@ -44,13 +45,13 @@ public class AttendanceEntity {
     private String userId;
 
     @Column(name = "date", nullable = false)
-    private LocalDate date;
+    private LocalDate attendanceDate;
 
     @Column(name = "clock_in_time", nullable = false)
-    private Instant clockInTime;
+    private LocalDateTime clockIn;
 
     @Column(name = "clock_out_time")
-    private Instant clockOutTime;
+    private LocalDateTime clockOut;
 
     @Column(name = "worked_hours", nullable = false, precision = 5, scale = 2)
     private BigDecimal workedHours;

@@ -44,6 +44,9 @@ public class TenantEntity {
     @Column(name = "database_name", nullable = false, unique = true)
     private String databaseName;
 
+    @Column(name = "tenant_logo_url", length = 512)
+    private String tenantLogoUrl;
+
     @Default
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)

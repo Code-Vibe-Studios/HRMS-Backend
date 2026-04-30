@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
 import java.util.Locale;
@@ -35,20 +36,28 @@ public class TenantOnboardingService {
     private final PasswordEncoder passwordEncoder;
     private final TenantFlywayMigrationService tenantFlywayMigrationService;
     private final TenantSequenceService tenantSequenceService;
+    private final TenantLogoStorageService tenantLogoStorageService;
 
     @Transactional(transactionManager = "masterTransactionManager", rollbackFor = Exception.class)
     public TenantResponse onboardTenant(CreateTenantRequest request) {
+        return onboardTenant(request, null);
+    }
+
+    @Transactional(transactionManager = "masterTransactionManager", rollbackFor = Exception.class)
+    public TenantResponse onboardTenant(CreateTenantRequest request, MultipartFile logo) {
         UUID tenantId = UUID.randomUUID();
         String tenantCode = normalizeTenantCode(request.tenantCode());
         String databaseName = "tenant_" + tenantId;
         String safeDatabaseName = validateDatabaseName(databaseName);
         boolean databaseCreated = false;
+        String storedLogoUrl = null;
 
         if (tenantRepository.existsByTenantCode(tenantCode)) {
             throw new ApiException(HttpStatus.CONFLICT, "tenantCode already exists");
         }
 
         PasswordPolicyValidator.validateStrongPassword(request.adminPassword());
+        tenantLogoStorageService.validateLogo(logo);
 
         try {
             // Step 1: create tenant database
@@ -65,6 +74,12 @@ public class TenantOnboardingService {
                     .tenantCode(tenantCode)
                     .databaseName(safeDatabaseName)
                     .build());
+
+            if (logo != null && !logo.isEmpty()) {
+                storedLogoUrl = tenantLogoStorageService.storeLogo(tenantId, logo);
+                tenant.setTenantLogoUrl(storedLogoUrl);
+                tenant = tenantRepository.save(tenant);
+            }
 
             // Step 4: initialize tenant sequence row
             tenantSequenceRepository.save(TenantSequenceEntity.builder()
@@ -89,20 +104,9 @@ public class TenantOnboardingService {
                     .mustChangePassword(true)
                     .build());
 
-            return TenantResponse.builder()
-                    .id(tenant.getId())
-                    .name(tenant.getName())
-                    .tenantCode(tenant.getTenantCode())
-                    .databaseName(tenant.getDatabaseName())
-                    .status(tenant.getStatus())
-                    .createdAt(tenant.getCreatedAt())
-                    .updatedAt(tenant.getUpdatedAt())
-                    .deactivatedAt(tenant.getDeactivatedAt())
-                    .deletedAt(tenant.getDeletedAt())
-                    .adminUserId(adminUser.getId())
-                    .adminEmail(adminUser.getEmail())
-                    .build();
+            return toResponse(tenant, adminUser);
         } catch (Exception exception) {
+            tenantLogoStorageService.deleteLogoQuietly(storedLogoUrl);
             if (databaseCreated) {
                 dropDatabaseQuietly(safeDatabaseName);
             }
@@ -141,6 +145,25 @@ public class TenantOnboardingService {
 
     private String buildUserId(String tenantCode, long sequence) {
         return tenantCode + "-" + String.format("%04d", sequence);
+    }
+
+    private TenantResponse toResponse(TenantEntity tenant, UserEntity adminUser) {
+        return TenantResponse.builder()
+                .id(tenant.getId())
+                .name(tenant.getName())
+                .tenantCode(tenant.getTenantCode())
+                .databaseName(tenant.getDatabaseName())
+                .status(tenant.getStatus())
+                .tenantLogoUrl(tenant.getTenantLogoUrl())
+                .logoUrl(tenant.getTenantLogoUrl())
+                .companyLogoUrl(tenant.getTenantLogoUrl())
+                .createdAt(tenant.getCreatedAt())
+                .updatedAt(tenant.getUpdatedAt())
+                .deactivatedAt(tenant.getDeactivatedAt())
+                .deletedAt(tenant.getDeletedAt())
+                .adminUserId(adminUser.getId())
+                .adminEmail(adminUser.getEmail())
+                .build();
     }
 
     private void dropDatabaseQuietly(String databaseName) {

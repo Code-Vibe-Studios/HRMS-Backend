@@ -1,11 +1,9 @@
 package com.hrms.auth.dto;
 
 import com.hrms.common.enums.Role;
-import lombok.Builder;
 
 import java.util.UUID;
 
-@Builder
 public record AuthResponse(
         String token,
         String userId,
@@ -13,7 +11,11 @@ public record AuthResponse(
         String fullName,
         Role role,
         UUID tenantId,
+        String tenantCode,
         String databaseName,
+        String tenantLogoUrl,
+        String logoUrl,
+        String companyLogoUrl,
         boolean isFirstLogin,
         boolean mustChangePassword
 ) {

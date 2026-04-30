@@ -9,6 +9,7 @@ public record TenantUsersPageResponse(
         List<TenantUserResponse> content,
         long totalElements,
         int totalPages,
-        int currentPage
+        int currentPage,
+        int size
 ) {
 }

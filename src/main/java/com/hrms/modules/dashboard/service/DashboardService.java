@@ -18,11 +18,15 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 
 @Service
 @RequiredArgsConstructor
 public class DashboardService {
+
+    private static final ZoneId IST_ZONE = ZoneId.of("Asia/Kolkata");
 
     private final UserRepository userRepository;
     private final AttendanceRepository attendanceRepository;
@@ -50,8 +54,8 @@ public class DashboardService {
 
     private DashboardResponse getAdminDashboard(AuthenticatedUser actor) {
         long totalEmployees = userRepository.countByTenantIdAndRoleNot(actor.tenantId(), Role.SUPER_ADMIN);
-        LocalDate today = LocalDate.now();
-        long todayAttendanceCount = attendanceRepository.countByDate(today);
+        LocalDate today = today();
+        long todayAttendanceCount = attendanceRepository.countByAttendanceDate(today);
         long pendingLeaves = leaveRequestRepository.countByStatusAndAssignedToUserId(LeaveStatus.PENDING, actor.userId());
 
         return DashboardResponse.builder()
@@ -68,10 +72,10 @@ public class DashboardService {
                 .map(user -> user.getId())
                 .toList();
 
-        LocalDate today = LocalDate.now();
+        LocalDate today = today();
         long teamAttendance = employeeIds.isEmpty()
                 ? 0
-                : attendanceRepository.countByDateAndUserIdIn(today, employeeIds);
+                : attendanceRepository.countByAttendanceDateAndUserIdIn(today, employeeIds);
 
         long pendingApprovals = leaveRequestRepository.countByStatusAndAssignedToUserId(LeaveStatus.PENDING, actor.userId());
 
@@ -85,7 +89,7 @@ public class DashboardService {
     private DashboardResponse getEmployeeDashboard(AuthenticatedUser actor) {
         List<LeaveBalanceResponse> balanceSummary = leaveBalanceService.getMyBalance();
 
-        List<AttendanceResponse> recentAttendance = attendanceRepository.findTop7ByUserIdOrderByDateDescCreatedAtDesc(actor.userId())
+        List<AttendanceResponse> recentAttendance = attendanceRepository.findTop7ByUserIdOrderByAttendanceDateDescCreatedAtDesc(actor.userId())
                 .stream()
                 .map(this::toAttendanceResponse)
                 .toList();
@@ -107,11 +111,15 @@ public class DashboardService {
         return AttendanceResponse.builder()
                 .id(entity.getId())
                 .userId(entity.getUserId())
-                .date(entity.getDate())
-                .clockInTime(entity.getClockInTime())
-                .clockOutTime(entity.getClockOutTime())
+                .attendanceDate(entity.getAttendanceDate())
+                .clockIn(entity.getClockIn())
+                .clockOut(entity.getClockOut())
                 .workedHours(entity.getWorkedHours())
                 .status(entity.getStatus())
                 .build();
+    }
+
+    private LocalDate today() {
+        return ZonedDateTime.now(IST_ZONE).toLocalDate();
     }
 }

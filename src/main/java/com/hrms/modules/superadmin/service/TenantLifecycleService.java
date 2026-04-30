@@ -10,10 +10,12 @@ import com.hrms.common.exception.ResourceNotFoundException;
 import com.hrms.master.dto.TenantResponse;
 import com.hrms.master.entity.TenantEntity;
 import com.hrms.master.repository.TenantRepository;
+import com.hrms.master.service.TenantLogoStorageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -24,6 +26,7 @@ public class TenantLifecycleService {
 
     private final TenantRepository tenantRepository;
     private final AuthService authService;
+    private final TenantLogoStorageService tenantLogoStorageService;
 
     @Transactional(transactionManager = "masterTransactionManager")
     public TenantResponse deactivateTenant(UUID tenantId) {
@@ -68,6 +71,26 @@ public class TenantLifecycleService {
         return toResponse(saved);
     }
 
+    @Transactional(transactionManager = "masterTransactionManager")
+    public TenantResponse updateTenantLogo(UUID tenantId, MultipartFile logo) {
+        ensureSuperAdmin(SecurityUtils.currentUser());
+
+        TenantEntity tenant = loadTenant(tenantId);
+        String oldLogoUrl = tenant.getTenantLogoUrl();
+        String newLogoUrl = tenantLogoStorageService.storeLogo(tenantId, logo);
+
+        try {
+            tenant.setTenantLogoUrl(newLogoUrl);
+            TenantEntity saved = tenantRepository.save(tenant);
+            tenantLogoStorageService.deleteLogoQuietly(oldLogoUrl);
+            authService.evictTenantDatabaseCache(saved.getId());
+            return toResponse(saved);
+        } catch (RuntimeException exception) {
+            tenantLogoStorageService.deleteLogoQuietly(newLogoUrl);
+            throw exception;
+        }
+    }
+
     private TenantEntity loadTenant(UUID tenantId) {
         return tenantRepository.findById(tenantId)
                 .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
@@ -86,6 +109,9 @@ public class TenantLifecycleService {
                 .tenantCode(tenant.getTenantCode())
                 .databaseName(tenant.getDatabaseName())
                 .status(tenant.getStatus())
+                .tenantLogoUrl(tenant.getTenantLogoUrl())
+                .logoUrl(tenant.getTenantLogoUrl())
+                .companyLogoUrl(tenant.getTenantLogoUrl())
                 .createdAt(tenant.getCreatedAt())
                 .updatedAt(tenant.getUpdatedAt())
                 .deactivatedAt(tenant.getDeactivatedAt())

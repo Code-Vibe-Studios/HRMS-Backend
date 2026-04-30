@@ -56,6 +56,13 @@ public interface UserRepository extends JpaRepository<UserEntity, String> {
     @Query("""
             select u from UserEntity u
             where u.id = :id
+              and u.tenantId = :tenantId
+            """)
+    Optional<UserEntity> findAnyByIdAndTenantId(@Param("id") String id, @Param("tenantId") UUID tenantId);
+
+    @Query("""
+            select u from UserEntity u
+            where u.id = :id
               and u.isDeleted = false
             """)
     Optional<UserEntity> findActiveById(@Param("id") String id);

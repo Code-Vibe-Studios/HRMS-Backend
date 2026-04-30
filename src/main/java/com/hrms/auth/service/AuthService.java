@@ -46,7 +46,8 @@ public class AuthService {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
         }
 
-        String databaseName = resolveDatabaseName(user);
+        TenantEntity tenant = resolveTenantForAuthenticatedUser(user);
+        String databaseName = tenant != null ? tenant.getDatabaseName() : null;
 
         AuthenticatedUser authenticatedUser = AuthenticatedUser.builder()
                 .userId(user.getId())
@@ -59,17 +60,23 @@ public class AuthService {
 
         String token = jwtService.generateToken(authenticatedUser);
 
-        return AuthResponse.builder()
-                .token(token)
-                .userId(user.getId())
-                .email(user.getEmail())
-                .fullName(user.getFullName())
-                .role(user.getRole())
-                .tenantId(user.getTenantId())
-                .databaseName(databaseName)
-                .isFirstLogin(user.isFirstLogin())
-                .mustChangePassword(user.isMustChangePassword())
-                .build();
+        String tenantLogoUrl = tenant != null ? tenant.getTenantLogoUrl() : null;
+
+        return new AuthResponse(
+                token,
+                user.getId(),
+                user.getEmail(),
+                user.getFullName(),
+                user.getRole(),
+                user.getTenantId(),
+                tenant != null ? tenant.getTenantCode() : null,
+                databaseName,
+                tenantLogoUrl,
+                tenantLogoUrl,
+                tenantLogoUrl,
+                user.isFirstLogin(),
+                user.isMustChangePassword()
+        );
     }
 
     @Transactional(transactionManager = "masterTransactionManager")
@@ -119,6 +126,13 @@ public class AuthService {
     private String resolveDatabaseNameByTenantId(UUID tenantId) {
         TenantEntity tenant = tenantStatusGuard.requireActiveTenant(tenantId);
         return tenant.getDatabaseName();
+    }
+
+    private TenantEntity resolveTenantForAuthenticatedUser(UserEntity user) {
+        if (user.getTenantId() == null) {
+            return null;
+        }
+        return tenantStatusGuard.requireActiveTenant(user.getTenantId());
     }
 
     public void evictTenantDatabaseCache(UUID tenantId) {

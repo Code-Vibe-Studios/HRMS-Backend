@@ -19,34 +19,34 @@ import java.util.stream.Stream;
 
 public interface AttendanceRepository extends JpaRepository<AttendanceEntity, UUID> {
 
-    Optional<AttendanceEntity> findByUserIdAndDate(String userId, LocalDate date);
+    Optional<AttendanceEntity> findByUserIdAndAttendanceDate(String userId, LocalDate attendanceDate);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select a from AttendanceEntity a where a.userId = :userId and a.date = :date")
-    Optional<AttendanceEntity> findByUserIdAndDateForUpdate(
+    @Query("select a from AttendanceEntity a where a.userId = :userId and a.attendanceDate = :attendanceDate")
+    Optional<AttendanceEntity> findByUserIdAndAttendanceDateForUpdate(
             @Param("userId") String userId,
-            @Param("date") LocalDate date
+            @Param("attendanceDate") LocalDate attendanceDate
     );
 
-    List<AttendanceEntity> findAllByUserIdOrderByDateDesc(String userId);
+    List<AttendanceEntity> findAllByUserIdOrderByAttendanceDateDesc(String userId);
 
-    List<AttendanceEntity> findAllByUserIdAndDateBetweenOrderByDateDesc(
+    List<AttendanceEntity> findAllByUserIdAndAttendanceDateBetweenOrderByAttendanceDateDesc(
             String userId,
             LocalDate fromDate,
             LocalDate toDate
     );
 
-    List<AttendanceEntity> findAllByDateOrderByUserIdAsc(LocalDate date);
+    List<AttendanceEntity> findAllByAttendanceDateOrderByUserIdAsc(LocalDate attendanceDate);
 
-    List<AttendanceEntity> findAllByUserIdOrderByDateDescCreatedAtDesc(String userId);
+    List<AttendanceEntity> findAllByUserIdOrderByAttendanceDateDescCreatedAtDesc(String userId);
 
-    List<AttendanceEntity> findAllByUserIdAndDateOrderByCreatedAtDesc(String userId, LocalDate date);
+    List<AttendanceEntity> findAllByUserIdAndAttendanceDateOrderByCreatedAtDesc(String userId, LocalDate attendanceDate);
 
-    List<AttendanceEntity> findTop7ByUserIdOrderByDateDescCreatedAtDesc(String userId);
+    List<AttendanceEntity> findTop7ByUserIdOrderByAttendanceDateDescCreatedAtDesc(String userId);
 
-    long countByDate(LocalDate date);
+    long countByAttendanceDate(LocalDate attendanceDate);
 
-    long countByDateAndUserIdIn(LocalDate date, Collection<String> userIds);
+    long countByAttendanceDateAndUserIdIn(LocalDate attendanceDate, Collection<String> userIds);
 
     @Query(
             value = """

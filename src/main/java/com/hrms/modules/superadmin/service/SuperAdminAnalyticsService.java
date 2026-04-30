@@ -10,8 +10,10 @@ import com.hrms.common.exception.ResourceNotFoundException;
 import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.TenantRepository;
 import com.hrms.master.repository.UserRepository;
+import com.hrms.modules.user.service.PasswordGenerator;
 import com.hrms.modules.superadmin.dto.SuperAdminStatsResponse;
 import com.hrms.modules.superadmin.dto.TenantAnalyticsResponse;
+import com.hrms.modules.superadmin.dto.TenantUserPasswordResetResponse;
 import com.hrms.modules.superadmin.dto.TenantUserResponse;
 import com.hrms.modules.superadmin.dto.TenantUsersPageResponse;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +21,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +34,8 @@ public class SuperAdminAnalyticsService {
 
     private final TenantRepository tenantRepository;
     private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final PasswordGenerator passwordGenerator;
 
     @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
     public List<TenantAnalyticsResponse> getTenantAnalytics() {
@@ -43,6 +48,9 @@ public class SuperAdminAnalyticsService {
                         .tenantName(projection.getTenantName())
                         .tenantCode(projection.getTenantCode())
                         .status(TenantStatus.valueOf(projection.getTenantStatus()))
+                        .tenantLogoUrl(projection.getTenantLogoUrl())
+                        .logoUrl(projection.getTenantLogoUrl())
+                        .companyLogoUrl(projection.getTenantLogoUrl())
                         .totalUsers(nvl(projection.getTotalUsers()))
                         .adminCount(nvl(projection.getAdminCount()))
                         .hrCount(nvl(projection.getHrCount()))
@@ -102,7 +110,51 @@ public class SuperAdminAnalyticsService {
                 .totalElements(users.getTotalElements())
                 .totalPages(users.getTotalPages())
                 .currentPage(users.getNumber())
+                .size(users.getSize())
                 .build();
+    }
+
+    @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
+    public TenantUserResponse getTenantUser(UUID tenantId, String userId) {
+        ensureSuperAdmin(SecurityUtils.currentUser());
+        return toUserResponse(loadTenantUser(tenantId, userId));
+    }
+
+    @Transactional(transactionManager = "masterTransactionManager")
+    public TenantUserResponse updateTenantUserStatus(UUID tenantId, String userId, UserStatus status) {
+        ensureSuperAdmin(SecurityUtils.currentUser());
+        UserEntity user = loadTenantUser(tenantId, userId);
+
+        user.setDeleted(status == UserStatus.INACTIVE);
+        return toUserResponse(userRepository.save(user));
+    }
+
+    @Transactional(transactionManager = "masterTransactionManager")
+    public TenantUserPasswordResetResponse resetTenantUserPassword(UUID tenantId, String userId) {
+        ensureSuperAdmin(SecurityUtils.currentUser());
+
+        UserEntity user = loadTenantUser(tenantId, userId);
+        String temporaryPassword = passwordGenerator.generatePassword();
+
+        user.setPassword(passwordEncoder.encode(temporaryPassword));
+        user.setMustChangePassword(true);
+        user.setFirstLogin(true);
+        UserEntity saved = userRepository.save(user);
+
+        return TenantUserPasswordResetResponse.builder()
+                .message("Temporary password generated successfully")
+                .temporaryPassword(temporaryPassword)
+                .user(toUserResponse(saved))
+                .build();
+    }
+
+    private UserEntity loadTenantUser(UUID tenantId, String userId) {
+        if (!tenantRepository.existsById(tenantId)) {
+            throw new ResourceNotFoundException("Tenant not found");
+        }
+
+        return userRepository.findAnyByIdAndTenantId(userId, tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found in tenant"));
     }
 
     private void ensureSuperAdmin(AuthenticatedUser actor) {
@@ -141,7 +193,10 @@ public class SuperAdminAnalyticsService {
     }
 
     private Boolean resolveDeletedFilter(UserStatus status) {
-        if (status == null || status == UserStatus.ACTIVE) {
+        if (status == null) {
+            return null;
+        }
+        if (status == UserStatus.ACTIVE) {
             return false;
         }
         return true;
