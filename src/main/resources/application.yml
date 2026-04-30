@@ -41,7 +41,7 @@ spring:
     locations: classpath:db/migration/master
 
 app:
-  public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:8081}
+  public-base-url: ${APP_PUBLIC_BASE_URL:}
   multitenancy:
     master-catalog: defaultdb
   cors:

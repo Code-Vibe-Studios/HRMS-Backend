@@ -10,6 +10,7 @@ import com.hrms.common.exception.ResourceNotFoundException;
 import com.hrms.master.entity.UserEntity;
 import com.hrms.master.repository.TenantRepository;
 import com.hrms.master.repository.UserRepository;
+import com.hrms.master.service.TenantLogoStorageService;
 import com.hrms.modules.user.service.PasswordGenerator;
 import com.hrms.modules.superadmin.dto.SuperAdminStatsResponse;
 import com.hrms.modules.superadmin.dto.TenantAnalyticsResponse;
@@ -36,6 +37,7 @@ public class SuperAdminAnalyticsService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final PasswordGenerator passwordGenerator;
+    private final TenantLogoStorageService tenantLogoStorageService;
 
     @Transactional(readOnly = true, transactionManager = "masterTransactionManager")
     public List<TenantAnalyticsResponse> getTenantAnalytics() {
@@ -43,19 +45,7 @@ public class SuperAdminAnalyticsService {
 
         return tenantRepository.fetchTenantAnalytics()
                 .stream()
-                .map(projection -> TenantAnalyticsResponse.builder()
-                        .tenantId(UUID.fromString(projection.getTenantId()))
-                        .tenantName(projection.getTenantName())
-                        .tenantCode(projection.getTenantCode())
-                        .status(TenantStatus.valueOf(projection.getTenantStatus()))
-                        .tenantLogoUrl(projection.getTenantLogoUrl())
-                        .logoUrl(projection.getTenantLogoUrl())
-                        .companyLogoUrl(projection.getTenantLogoUrl())
-                        .totalUsers(nvl(projection.getTotalUsers()))
-                        .adminCount(nvl(projection.getAdminCount()))
-                        .hrCount(nvl(projection.getHrCount()))
-                        .employeeCount(nvl(projection.getEmployeeCount()))
-                        .build())
+                .map(this::toTenantAnalyticsResponse)
                 .toList();
     }
 
@@ -165,6 +155,23 @@ public class SuperAdminAnalyticsService {
 
     private long nvl(Long value) {
         return value == null ? 0 : value;
+    }
+
+    private TenantAnalyticsResponse toTenantAnalyticsResponse(TenantRepository.TenantAnalyticsProjection projection) {
+        String tenantLogoUrl = tenantLogoStorageService.toPublicLogoUrl(projection.getTenantLogoUrl());
+        return TenantAnalyticsResponse.builder()
+                .tenantId(UUID.fromString(projection.getTenantId()))
+                .tenantName(projection.getTenantName())
+                .tenantCode(projection.getTenantCode())
+                .status(TenantStatus.valueOf(projection.getTenantStatus()))
+                .tenantLogoUrl(tenantLogoUrl)
+                .logoUrl(tenantLogoUrl)
+                .companyLogoUrl(tenantLogoUrl)
+                .totalUsers(nvl(projection.getTotalUsers()))
+                .adminCount(nvl(projection.getAdminCount()))
+                .hrCount(nvl(projection.getHrCount()))
+                .employeeCount(nvl(projection.getEmployeeCount()))
+                .build();
     }
 
     private TenantUserResponse toUserResponse(UserEntity user) {
