@@ -29,7 +29,7 @@ public class TenantFilter extends OncePerRequestFilter {
             enforceSuperAdminAccessRules(currentUser, requestPath);
             enforceTenantRequirement(currentUser, request);
 
-            if (requiresTenant(request)) {
+            if (currentUser != null && currentUser.databaseName() != null && !currentUser.databaseName().isBlank()) {
                 TenantContext.setCurrentTenant(currentUser.databaseName());
             }
 
@@ -79,16 +79,26 @@ public class TenantFilter extends OncePerRequestFilter {
         }
         String path = extractPath(request);
         return !(path.startsWith("/auth")
+                || path.startsWith("/api/auth")
                 || path.startsWith("/tenants")
+                || path.startsWith("/api/tenants")
+                || path.startsWith("/uploads")
                 || path.startsWith("/profile")
-                || path.startsWith("/super-admin"));
+                || path.startsWith("/api/profile")
+                || path.startsWith("/super-admin")
+                || path.startsWith("/api/super-admin"));
     }
 
     private boolean isSuperAdminAllowedPath(String path) {
         return path.startsWith("/auth")
+                || path.startsWith("/api/auth")
                 || path.startsWith("/tenants")
+                || path.startsWith("/api/tenants")
+                || path.startsWith("/uploads")
                 || path.startsWith("/profile")
-                || path.startsWith("/super-admin");
+                || path.startsWith("/api/profile")
+                || path.startsWith("/super-admin")
+                || path.startsWith("/api/super-admin");
     }
 
     private String extractPath(HttpServletRequest request) {

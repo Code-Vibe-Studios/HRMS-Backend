@@ -6,6 +6,10 @@ spring:
     time-zone: UTC
     serialization:
       write-dates-as-timestamps: false
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 3MB
   datasource:
     url: jdbc:mysql://tmt-mounish.g.aivencloud.com:20608/defaultdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
     username: avnadmin
@@ -37,6 +41,7 @@ spring:
     locations: classpath:db/migration/master
 
 app:
+  public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:8081}
   multitenancy:
     master-catalog: defaultdb
   cors:

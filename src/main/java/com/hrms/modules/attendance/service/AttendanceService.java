@@ -30,11 +30,13 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.io.OutputStream;
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.YearMonth;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,7 +51,8 @@ public class AttendanceService {
     private static final Logger log = LoggerFactory.getLogger(AttendanceService.class);
     private static final BigDecimal FULL_DAY_THRESHOLD_HOURS = BigDecimal.valueOf(8);
     private static final BigDecimal HALF_DAY_PRESENT_FACTOR = BigDecimal.valueOf(0.5);
-    private static final Clock UTC_CLOCK = Clock.systemUTC();
+    private static final ZoneId IST_ZONE = ZoneId.of("Asia/Kolkata");
+    private static final LocalTime AUTO_CLOCK_OUT_TIME = LocalTime.of(23, 59);
     private static final String DAYWISE_SUMMARY_NOTE_DATE = "N/A";
     private static final String DAYWISE_SUMMARY_NOTE_NAME = "Summary fallback used";
     private static final String DAYWISE_SUMMARY_NOTE_EMAIL =
@@ -70,21 +73,24 @@ public class AttendanceService {
             throw new ApiException(HttpStatus.FORBIDDEN, "Only EMPLOYEE and HR can clock in");
         }
 
-        LocalDate today = today();
-        Instant now = now();
+        ZonedDateTime istNow = now();
+        LocalDate attendanceDate = istNow.toLocalDate();
+        LocalDateTime clockIn = istNow.toLocalDateTime();
 
-        attendanceRepository.findByUserIdAndDate(actor.userId(), today)
+        attendanceRepository.findByUserIdAndAttendanceDate(actor.userId(), attendanceDate)
                 .ifPresent(existing -> {
                     throw new ApiException(HttpStatus.CONFLICT, "Already clocked in for today");
                 });
+
+        autoClosePreviousDayAttendance(actor.userId(), attendanceDate);
 
         try {
             AttendanceEntity attendance = attendanceRepository.save(AttendanceEntity.builder()
                     .id(UUID.randomUUID())
                     .userId(actor.userId())
-                    .date(today)
-                    .clockInTime(now)
-                    .clockOutTime(null)
+                    .attendanceDate(attendanceDate)
+                    .clockIn(clockIn)
+                    .clockOut(null)
                     .workedHours(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP))
                     .status(AttendanceStatus.HALF_DAY)
                     .build());
@@ -103,26 +109,27 @@ public class AttendanceService {
             throw new ApiException(HttpStatus.FORBIDDEN, "Only EMPLOYEE and HR can clock out");
         }
 
-        LocalDate today = today();
-        Instant now = now();
+        ZonedDateTime istNow = now();
+        LocalDate attendanceDate = istNow.toLocalDate();
+        LocalDateTime clockOut = istNow.toLocalDateTime();
 
-        AttendanceEntity attendance = attendanceRepository.findByUserIdAndDateForUpdate(actor.userId(), today)
+        AttendanceEntity attendance = attendanceRepository.findByUserIdAndAttendanceDateForUpdate(actor.userId(), attendanceDate)
                 .orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "No clock-in found"));
 
-        if (attendance.getClockInTime() == null) {
+        if (attendance.getClockIn() == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "No clock-in found");
         }
 
-        if (attendance.getClockOutTime() != null) {
+        if (attendance.getClockOut() != null) {
             throw new ApiException(HttpStatus.CONFLICT, "Already clocked out");
         }
 
-        BigDecimal workedHours = calculateWorkedHours(attendance.getClockInTime(), now);
+        BigDecimal workedHours = calculateWorkedHours(attendance.getClockIn(), clockOut);
         AttendanceStatus status = workedHours.compareTo(FULL_DAY_THRESHOLD_HOURS) >= 0
                 ? AttendanceStatus.PRESENT
                 : AttendanceStatus.HALF_DAY;
 
-        attendance.setClockOutTime(now);
+        attendance.setClockOut(clockOut);
         attendance.setWorkedHours(workedHours);
         attendance.setStatus(status);
 
@@ -136,13 +143,13 @@ public class AttendanceService {
         ensureTenantUser(actor);
 
         LocalDate today = today();
-        return attendanceRepository.findByUserIdAndDate(actor.userId(), today)
+        return attendanceRepository.findByUserIdAndAttendanceDate(actor.userId(), today)
                 .map(this::toResponse)
                 .orElseGet(() -> AttendanceResponse.builder()
                         .userId(actor.userId())
-                        .date(today)
-                        .clockInTime(null)
-                        .clockOutTime(null)
+                        .attendanceDate(today)
+                        .clockIn(null)
+                        .clockOut(null)
                         .workedHours(null)
                         .status(null)
                         .build());
@@ -247,19 +254,19 @@ public class AttendanceService {
             }
 
             if (userId != null && !userId.isBlank()) {
-                attendanceRepository.findByUserIdAndDate(userId, today).ifPresent(records::add);
+                attendanceRepository.findByUserIdAndAttendanceDate(userId, today).ifPresent(records::add);
             } else {
-                records = attendanceRepository.findAllByDateOrderByUserIdAsc(today);
+                records = attendanceRepository.findAllByAttendanceDateOrderByUserIdAsc(today);
             }
         } else if (date != null && userId != null && !userId.isBlank()) {
-            attendanceRepository.findByUserIdAndDate(userId, date).ifPresent(records::add);
+            attendanceRepository.findByUserIdAndAttendanceDate(userId, date).ifPresent(records::add);
         } else if (date != null) {
-            records = attendanceRepository.findAllByDateOrderByUserIdAsc(date);
+            records = attendanceRepository.findAllByAttendanceDateOrderByUserIdAsc(date);
         } else if (userId != null && !userId.isBlank()) {
-            records = attendanceRepository.findAllByUserIdOrderByDateDesc(userId);
+            records = attendanceRepository.findAllByUserIdOrderByAttendanceDateDesc(userId);
         } else {
             records = attendanceRepository.findAll();
-            records.sort((left, right) -> right.getDate().compareTo(left.getDate()));
+            records.sort((left, right) -> right.getAttendanceDate().compareTo(left.getAttendanceDate()));
         }
 
         return records.stream().map(this::toResponse).toList();
@@ -267,7 +274,7 @@ public class AttendanceService {
 
     @Transactional(readOnly = true, transactionManager = "tenantTransactionManager")
     public List<AttendanceResponse> getRecentAttendance(String userId, int limit) {
-        List<AttendanceEntity> records = attendanceRepository.findTop7ByUserIdOrderByDateDescCreatedAtDesc(userId);
+        List<AttendanceEntity> records = attendanceRepository.findTop7ByUserIdOrderByAttendanceDateDescCreatedAtDesc(userId);
         if (limit >= records.size()) {
             return records.stream().map(this::toResponse).toList();
         }
@@ -276,7 +283,7 @@ public class AttendanceService {
 
     private List<AttendanceEntity> resolveAttendanceByUserAndDateRange(String userId, LocalDate fromDate, LocalDate toDate) {
         if (fromDate == null && toDate == null) {
-            return attendanceRepository.findAllByUserIdOrderByDateDesc(userId);
+            return attendanceRepository.findAllByUserIdOrderByAttendanceDateDesc(userId);
         }
 
         LocalDate effectiveFrom = fromDate != null ? fromDate : LocalDate.of(1970, 1, 1);
@@ -285,21 +292,42 @@ public class AttendanceService {
             throw new ApiException(HttpStatus.BAD_REQUEST, "fromDate cannot be after toDate");
         }
 
-        return attendanceRepository.findAllByUserIdAndDateBetweenOrderByDateDesc(userId, effectiveFrom, effectiveTo);
+        return attendanceRepository.findAllByUserIdAndAttendanceDateBetweenOrderByAttendanceDateDesc(
+                userId,
+                effectiveFrom,
+                effectiveTo
+        );
     }
 
-    private BigDecimal calculateWorkedHours(Instant start, Instant end) {
+    private void autoClosePreviousDayAttendance(String userId, LocalDate attendanceDate) {
+        LocalDate previousDate = attendanceDate.minusDays(1);
+        attendanceRepository.findByUserIdAndAttendanceDateForUpdate(userId, previousDate)
+                .filter(previousAttendance -> previousAttendance.getClockIn() != null && previousAttendance.getClockOut() == null)
+                .ifPresent(previousAttendance -> {
+                    LocalDateTime autoClockOut = LocalDateTime.of(previousDate, AUTO_CLOCK_OUT_TIME);
+                    if (previousAttendance.getClockIn().isAfter(autoClockOut)) {
+                        autoClockOut = previousAttendance.getClockIn();
+                    }
+
+                    previousAttendance.setClockOut(autoClockOut);
+                    previousAttendance.setWorkedHours(calculateWorkedHours(previousAttendance.getClockIn(), autoClockOut));
+                    previousAttendance.setStatus(AttendanceStatus.PRESENT);
+                    attendanceRepository.save(previousAttendance);
+                });
+    }
+
+    private BigDecimal calculateWorkedHours(LocalDateTime start, LocalDateTime end) {
         Duration duration = Duration.between(start, end);
         double hours = duration.toMinutes() / 60.0d;
         return BigDecimal.valueOf(hours).setScale(2, RoundingMode.HALF_UP);
     }
 
     private LocalDate today() {
-        return LocalDate.now(UTC_CLOCK);
+        return now().toLocalDate();
     }
 
-    private Instant now() {
-        return Instant.now(UTC_CLOCK);
+    private ZonedDateTime now() {
+        return ZonedDateTime.now(IST_ZONE);
     }
 
     private void ensureTenantUser(AuthenticatedUser actor) {
@@ -594,9 +622,9 @@ public class AttendanceService {
         return AttendanceResponse.builder()
                 .id(entity.getId())
                 .userId(entity.getUserId())
-                .date(entity.getDate())
-                .clockInTime(entity.getClockInTime())
-                .clockOutTime(entity.getClockOutTime())
+                .attendanceDate(entity.getAttendanceDate())
+                .clockIn(entity.getClockIn())
+                .clockOut(entity.getClockOut())
                 .workedHours(entity.getWorkedHours())
                 .status(entity.getStatus())
                 .build();

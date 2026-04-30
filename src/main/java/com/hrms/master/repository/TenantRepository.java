@@ -22,13 +22,15 @@ public interface TenantRepository extends JpaRepository<TenantEntity, UUID> {
             SELECT t.id AS tenantId,
                    t.name AS tenantName,
                    t.tenant_code AS tenantCode,
+                   t.status AS tenantStatus,
+                   t.tenant_logo_url AS tenantLogoUrl,
                    COUNT(u.id) AS totalUsers,
                    SUM(CASE WHEN u.role = 'ADMIN' THEN 1 ELSE 0 END) AS adminCount,
                    SUM(CASE WHEN u.role = 'HR' THEN 1 ELSE 0 END) AS hrCount,
                    SUM(CASE WHEN u.role = 'EMPLOYEE' THEN 1 ELSE 0 END) AS employeeCount
             FROM tenants t
             LEFT JOIN users u ON u.tenant_id = t.id AND u.is_deleted = FALSE
-            GROUP BY t.id, t.name, t.tenant_code
+            GROUP BY t.id, t.name, t.tenant_code, t.status, t.tenant_logo_url
             ORDER BY t.created_at DESC
             """, nativeQuery = true)
     List<TenantAnalyticsProjection> fetchTenantAnalytics();
@@ -39,6 +41,10 @@ public interface TenantRepository extends JpaRepository<TenantEntity, UUID> {
         String getTenantName();
 
         String getTenantCode();
+
+        String getTenantStatus();
+
+        String getTenantLogoUrl();
 
         Long getTotalUsers();
 
